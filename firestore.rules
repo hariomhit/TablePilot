@@ -1,0 +1,228 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // TABLEPILOT SECURITY RULES - MULTI-TENANT DENY-BY-DEFAULT
+    // Notice: Firebase Admin SDK bypasses these rules in Cloud Functions.
+    // Client-side route guards are NEVER authorization.
+    // Public Firebase config is NOT a replacement for Security Rules.
+    // Table tokens must NEVER expose private business records.
+    // =========================================================================
+
+    // Global Catch-All Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isAuthenticated() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isUser(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    function memberDocPath(orgId, uid) {
+      return /databases/$(database)/documents/organizations/$(orgId)/members/$(uid);
+    }
+
+    function isOrgMember(orgId) {
+      return isAuthenticated() && exists(memberDocPath(orgId, request.auth.uid));
+    }
+
+    function getMemberData(orgId) {
+      return get(memberDocPath(orgId, request.auth.uid)).data;
+    }
+
+    function getOrgMemberRole(orgId) {
+      return getMemberData(orgId).role;
+    }
+
+    function isOrgOwnerOrManager(orgId) {
+      let role = getOrgMemberRole(orgId);
+      return isOrgMember(orgId) && getMemberData(orgId).isActive == true &&
+        (role == 'owner' || role == 'manager');
+    }
+
+    function isOrgOwner(orgId) {
+      return isOrgMember(orgId) && getMemberData(orgId).isActive == true &&
+        getOrgMemberRole(orgId) == 'owner';
+    }
+
+    function hasBranchAccess(orgId, branchId) {
+      let member = getMemberData(orgId);
+      return isOrgMember(orgId) && member.isActive == true && (
+        member.role == 'owner' ||
+        member.role == 'manager' ||
+        (member.assignedBranches != null && branchId in member.assignedBranches)
+      );
+    }
+
+    // User Profiles
+    match /users/{userId} {
+      allow read: if isUser(userId);
+      allow create: if isUser(userId) && !('isPlatformAdmin' in request.resource.data);
+      allow update: if isUser(userId) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isPlatformAdmin', 'createdAt']);
+      allow delete: if false;
+    }
+
+    // Organizations & Tenant Hierarchy
+    match /organizations/{orgId} {
+      allow read: if isOrgMember(orgId);
+      // Created/billed strictly via Cloud Functions
+      allow create, update, delete: if false;
+
+      match /members/{memberId} {
+        allow read: if isOrgMember(orgId);
+        // Role/branch changes restricted to org owner, preventing self-escalation
+        allow create, update, delete: if isOrgOwner(orgId) && memberId != request.auth.uid;
+      }
+
+      match /restaurants/{restaurantId} {
+        allow read: if isOrgMember(orgId);
+        allow create, update: if isOrgOwnerOrManager(orgId);
+        allow delete: if isOrgOwner(orgId);
+
+        // Catalog & Operations (Tenant-scoped)
+        match /categories/{categoryId} {
+          allow read: if isOrgMember(orgId);
+          allow write: if isOrgOwnerOrManager(orgId);
+        }
+
+        match /menuItems/{itemId} {
+          allow read: if isOrgMember(orgId);
+          allow write: if isOrgOwnerOrManager(orgId);
+        }
+
+        match /recipes/{recipeId} {
+          allow read: if isOrgMember(orgId);
+          allow write: if isOrgOwnerOrManager(orgId);
+        }
+
+        match /ingredients/{ingredientId} {
+          allow read: if isOrgMember(orgId);
+          allow write: if isOrgOwnerOrManager(orgId);
+        }
+
+        match /suppliers/{supplierId} {
+          allow read: if isOrgMember(orgId);
+          allow write: if isOrgOwnerOrManager(orgId);
+        }
+
+        // Private Financial & Cost Records (Server-controlled writes)
+        match /invoices/{invoiceId} {
+          allow read: if isOrgOwnerOrManager(orgId);
+          allow write: if false; // Written and verified by Cloud Functions OCR/Review
+        }
+
+        match /costObservations/{obsId} {
+          allow read: if isOrgOwnerOrManager(orgId);
+          allow write: if false; // Versioned observations written by Cloud Functions
+        }
+
+        match /loyaltyAccounts/{accountId} {
+          allow read: if isOrgOwnerOrManager(orgId);
+          allow write: if false; // Stamps & rewards issued/redeemed by Cloud Functions
+        }
+
+        match /rewards/{rewardId} {
+          allow read: if isOrgOwnerOrManager(orgId);
+          allow write: if false;
+        }
+
+        match /dishPasses/{passId} {
+          allow read: if isOrgOwnerOrManager(orgId);
+          allow write: if false;
+        }
+
+        match /auditLogs/{logId} {
+          allow read: if isOrgOwner(orgId);
+          allow write: if false; // Immutable audit logs written server-side only
+        }
+
+        // Branch-Scoped Subcollections
+        match /branches/{branchId} {
+          allow read: if hasBranchAccess(orgId, branchId);
+          allow write: if isOrgOwnerOrManager(orgId);
+
+          match /tables/{tableId} {
+            allow read: if hasBranchAccess(orgId, branchId);
+            allow write: if isOrgOwnerOrManager(orgId);
+          }
+
+          match /inventoryBatches/{batchId} {
+            allow read: if hasBranchAccess(orgId, branchId);
+            allow write: if isOrgOwnerOrManager(orgId) ||
+              (hasBranchAccess(orgId, branchId) && getOrgMemberRole(orgId) == 'chef');
+          }
+
+          match /inventoryMovements/{movementId} {
+            allow read: if hasBranchAccess(orgId, branchId);
+            allow write: if false; // Stock movements ledger written server-side
+          }
+
+          match /purchaseOrders/{poId} {
+            allow read: if hasBranchAccess(orgId, branchId);
+            allow write: if isOrgOwnerOrManager(orgId);
+          }
+
+          match /orders/{orderId} {
+            allow read: if hasBranchAccess(orgId, branchId);
+            // Authoritative totals, quotes, and payment statuses are strictly server-controlled
+            allow create, delete: if false;
+            allow update: if hasBranchAccess(orgId, branchId) &&
+              !request.resource.data.diff(resource.data).affectedKeys()
+                .hasAny(['subtotalPaise', 'gstPaise', 'serviceChargePaise', 'discountPaise', 'totalPaise', 'paymentStatus', 'idempotencyKey']);
+          }
+
+          match /kdsTickets/{ticketId} {
+            allow read: if hasBranchAccess(orgId, branchId);
+            allow create, delete: if false;
+            allow update: if hasBranchAccess(orgId, branchId) &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']);
+          }
+
+          match /payments/{paymentId} {
+            allow read: if isOrgOwnerOrManager(orgId);
+            allow write: if false; // Server-controlled payment records
+          }
+
+          match /refunds/{refundId} {
+            allow read: if isOrgOwnerOrManager(orgId);
+            allow write: if false; // Server-controlled refund records
+          }
+        }
+      }
+    }
+
+    // Public Projections (Safe, reviewed, non-sensitive menu data for QR dining)
+    match /publicRestaurants/{restaurantSlug} {
+      allow read: if true;
+      allow write: if false;
+
+      match /menuItems/{itemId} {
+        allow read: if true;
+        allow write: if false;
+      }
+    }
+
+    // Server-Only System Collections
+    match /quotes/{quoteId} {
+      allow read, write: if false;
+    }
+
+    match /tableTokens/{tokenHash} {
+      allow read, write: if false; // Resolved via controlled Cloud Function
+    }
+
+    match /platformAdmin/{adminDoc} {
+      allow read, write: if false;
+    }
+
+    match /dataRequests/{reqId} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "projects": {
+    "default": "tablepilot-preview",
+    "staging": "tablepilot-staging",
+    "production": "tablepilot-prod"
+  }
+}

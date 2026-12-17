@@ -1,0 +1,39 @@
+{
+  "brand": {
+    "name": "TablePilot",
+    "tagline": "Your restaurant. Effortlessly run.",
+    "valueProposition": "Delight your guests, coordinate your kitchen, and protect your margins—all from one calm, connected workspace."
+  },
+  "nav": {
+    "features": "Features",
+    "howItWorks": "How It Works",
+    "industries": "Industries",
+    "pricing": "Pricing",
+    "signIn": "Sign In",
+    "startTrial": "Start Free Trial",
+    "demo": "Interactive Demo"
+  },
+  "modes": {
+    "demo": "UI Demo Mode",
+    "emulator": "Firebase Emulator",
+    "connected": "Connected Firebase",
+    "demoNotice": "Running with synthetic sample data. No real charges or external writes."
+  },
+  "modules": {
+    "smartMenuImport": "Smart Menu Import",
+    "kitchenSync": "Kitchen Sync",
+    "marginGuard": "Margin Guard",
+    "voiceAssistant": "Voice Assistant",
+    "ownerOverview": "Owner Overview"
+  },
+  "common": {
+    "loading": "Loading...",
+    "save": "Save Changes",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "delete": "Delete",
+    "back": "Back",
+    "continue": "Continue",
+    "demo": "Demo"
+  }
+}

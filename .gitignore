@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+functions/node_modules/
+
+# Next.js build output
+.next/
+out/
+
+# Cloud Functions compiled output
+functions/lib/
+
+# Environment & Secrets (NEVER commit secrets)
+.env
+.env.local
+.env.*.local
+.firebaserc
+*-firebase-adminsdk-*.json
+serviceAccountKey.json
+
+# Logs & OS files
+*.log
+npm-debug.log*
+firebase-debug.log*
+.DS_Store
+Thumbs.db
