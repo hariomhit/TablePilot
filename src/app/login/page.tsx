@@ -10,6 +10,7 @@ import { signInWithEmailAndPassword } from "firebase/auth";
 import { Sparkles, ArrowRight, ShieldCheck, ArrowLeft } from "lucide-react";
 import { validateClientEnv } from "@/lib/firebase/config";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { GoogleSignInButton } from "@/components/auth/GoogleSignInButton";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -151,6 +152,22 @@ export default function LoginPage() {
                 <span className="font-bold">UI Demo Mode Active:</span> You can sign in with any email and password to explore the simulator.
               </div>
             )}
+
+            {/* Google Sign-In */}
+            <div className="space-y-4">
+              <GoogleSignInButton
+                label="Continue with Google"
+                redirectTo="/app"
+                onError={(msg) => setErrorMessage(msg || null)}
+              />
+              <div className="relative flex items-center justify-center">
+                <div className="border-t border-tpBorder w-full" />
+                <span className="bg-canvas px-3 text-[11px] font-semibold uppercase tracking-wider text-mainText-muted whitespace-nowrap">
+                  or sign in with email
+                </span>
+                <div className="border-t border-tpBorder w-full" />
+              </div>
+            </div>
 
             {/* Form */}
             <form onSubmit={handleSignIn} className="space-y-4">

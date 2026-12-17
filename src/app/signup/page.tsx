@@ -10,6 +10,7 @@ import { createUserWithEmailAndPassword } from "firebase/auth";
 import { Sparkles, ArrowRight, ArrowLeft, ShieldCheck, Check } from "lucide-react";
 import { validateClientEnv } from "@/lib/firebase/config";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { GoogleSignInButton } from "@/components/auth/GoogleSignInButton";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -182,7 +183,21 @@ export default function SignupPage() {
 
             {step === 1 ? (
               /* Step 1: User Information */
-              <form onSubmit={handleNextStep} className="space-y-4">
+              <div className="space-y-4">
+                <GoogleSignInButton
+                  label="Sign up with Google"
+                  redirectTo="/onboarding/1"
+                  onError={(msg) => setErrorMessage(msg || null)}
+                />
+                <div className="relative flex items-center justify-center">
+                  <div className="border-t border-tpBorder w-full" />
+                  <span className="bg-canvas px-3 text-[11px] font-semibold uppercase tracking-wider text-mainText-muted whitespace-nowrap">
+                    or continue with email
+                  </span>
+                  <div className="border-t border-tpBorder w-full" />
+                </div>
+
+                <form onSubmit={handleNextStep} className="space-y-4">
                 <Input
                   label="Your Full Name"
                   placeholder="e.g. Vikramaditya Sharma"
@@ -244,6 +259,7 @@ export default function SignupPage() {
                   </Button>
                 </div>
               </form>
+              </div>
             ) : (
               /* Step 2: Venue Profile */
               <form onSubmit={handleFinalSubmit} className="space-y-4">
