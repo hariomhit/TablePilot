@@ -62,7 +62,13 @@ export const OwnerShell: React.FC<{
 }> = ({ title, subtitle, children }) => {
   const pathname = usePathname();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const { branches, activeBranchId, setActiveBranchId, restaurant } = useWorkspace();
+  const {
+    branches,
+    activeBranchId,
+    setActiveBranchId,
+    restaurant,
+    isFirebaseLiveSynced,
+  } = useWorkspace();
 
   const renderLinks = (onNavigate?: () => void) => (
     <nav className="space-y-1">
@@ -119,7 +125,7 @@ export const OwnerShell: React.FC<{
           <ExternalLink className="w-3 h-3" />
         </Link>
         <Link
-          href="/table/4"
+          href={`/table/4?r=${encodeURIComponent(restaurant.slug)}`}
           className="flex items-center justify-between px-3 py-2 rounded-tp text-xs font-medium text-mainText hover:bg-canvas-subtle"
         >
           <span>Guest Table #4 QR</span>
@@ -163,6 +169,12 @@ export const OwnerShell: React.FC<{
               </option>
             ))}
           </select>
+          {isFirebaseLiveSynced && (
+            <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-800">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              Cloud Live Sync
+            </span>
+          )}
           <ModeBadge className="hidden xl:inline-flex" />
           <ProfileMenu />
         </div>

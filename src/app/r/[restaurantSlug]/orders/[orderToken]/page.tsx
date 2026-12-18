@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { GuestShell } from "@/components/layout/GuestShell";
@@ -53,7 +53,13 @@ export default function GuestOrderTrackerPage({
     sendTableServiceAlert,
     loyaltyAccount,
     restaurant,
+    trackGuestOrderToken,
   } = useWorkspace();
+
+  useEffect(() => {
+    const unsub = trackGuestOrderToken(params.restaurantSlug, params.orderToken);
+    return unsub;
+  }, [params.restaurantSlug, params.orderToken, trackGuestOrderToken]);
 
   const order = orders.find((o) => o.orderToken === params.orderToken) || orders[0];
 

@@ -14,7 +14,16 @@ export default function ResolveTableTokenPage({
   params: { tableToken: string };
 }) {
   const router = useRouter();
-  const { tables, restaurant, setActiveTableToken } = useWorkspace();
+  const { tables, restaurant, setActiveTableToken, loadGuestVenueBySlug } = useWorkspace();
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const paramsObj = new URLSearchParams(window.location.search);
+    const rSlug = paramsObj.get("r");
+    if (rSlug) {
+      void loadGuestVenueBySlug(rSlug);
+    }
+  }, [loadGuestVenueBySlug]);
 
   const matched = tables.find((t) => t.token === params.tableToken);
 

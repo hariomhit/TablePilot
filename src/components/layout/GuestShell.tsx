@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ModeBadge } from "@/components/brand/ModeBadge";
@@ -39,7 +39,14 @@ export const GuestShell: React.FC<GuestShellProps> = ({
     orders,
     requestTableAssistance,
     sendTableServiceAlert,
+    loadGuestVenueBySlug,
   } = useWorkspace();
+
+  useEffect(() => {
+    if (restaurantSlug) {
+      void loadGuestVenueBySlug(restaurantSlug);
+    }
+  }, [restaurantSlug, loadGuestVenueBySlug]);
 
   const currentTable =
     tables.find((t) => t.token === activeTableToken) || tables[1];

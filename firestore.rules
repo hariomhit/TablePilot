@@ -71,13 +71,24 @@ service cloud.firestore {
     // Organizations & Tenant Hierarchy
     match /organizations/{orgId} {
       allow read: if isOrgMember(orgId);
-      // Created/billed strictly via Cloud Functions
-      allow create, update, delete: if false;
+      // Initial owner organization provisioning bound strictly to creator UID; updates/deletes stay server-only
+      allow create: if isAuthenticated() &&
+        orgId == 'org_' + request.auth.uid &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.id == orgId;
+      allow update, delete: if false;
 
       match /members/{memberId} {
         allow read: if isOrgMember(orgId);
-        // Role/branch changes restricted to org owner, preventing self-escalation
-        allow create, update, delete: if isOrgOwner(orgId) && memberId != request.auth.uid;
+        // Allow initial owner bootstrap on own org, or org owner managing other members (prevents self-escalation)
+        allow create: if (isOrgOwner(orgId) && memberId != request.auth.uid) ||
+          (isAuthenticated() &&
+           orgId == 'org_' + request.auth.uid &&
+           memberId == request.auth.uid &&
+           !exists(memberDocPath(orgId, request.auth.uid)) &&
+           request.resource.data.role == 'owner' &&
+           request.resource.data.isActive == true);
+        allow update, delete: if isOrgOwner(orgId) && memberId != request.auth.uid;
       }
 
       match /restaurants/{restaurantId} {
@@ -200,12 +211,66 @@ service cloud.firestore {
     // Public Projections (Safe, reviewed, non-sensitive menu data for QR dining)
     match /publicRestaurants/{restaurantSlug} {
       allow read: if true;
-      allow write: if false;
+      allow create: if isAuthenticated() &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.slug == restaurantSlug;
+      allow update: if isAuthenticated() && resource.data.ownerUid == request.auth.uid;
+      allow delete: if false;
 
       match /menuItems/{itemId} {
         allow read: if true;
-        allow write: if false;
+        allow write: if isAuthenticated() &&
+          get(/databases/$(database)/documents/publicRestaurants/$(restaurantSlug)).data.ownerUid == request.auth.uid;
       }
+
+      // Live shared table cart across phones at the same table (no private business/payment records)
+      match /liveTables/{tableToken} {
+        allow read: if true;
+        allow create, update: if request.resource.data.keys().hasOnly(['tableToken', 'cart', 'scratchDiscountPaise', 'updatedAt']) &&
+          request.resource.data.cart is list &&
+          request.resource.data.cart.size() <= 50;
+        allow delete: if false;
+      }
+
+      // Live guest order progress tracker (guest creates new order, only authenticated owner/staff updates stages)
+      match /liveOrders/{orderToken} {
+        allow read: if true;
+        allow create: if request.resource.data.keys().hasAll(['id', 'orderNumber', 'orderToken', 'tableNumber', 'tableToken', 'items', 'status', 'totalPaise', 'createdAt', 'updatedAt']) &&
+          request.resource.data.status == 'new' &&
+          request.resource.data.items is list &&
+          request.resource.data.items.size() > 0 &&
+          request.resource.data.items.size() <= 50 &&
+          request.resource.data.totalPaise is int &&
+          request.resource.data.totalPaise >= 0;
+        allow update: if isAuthenticated() &&
+          get(/databases/$(database)/documents/publicRestaurants/$(restaurantSlug)).data.ownerUid == request.auth.uid &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'paymentStatus', 'paymentMethodLabel', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Live table alerts (Payment Done, Water, Cutlery, Call Server, High-Five Chef) - readable & acknowledgable by venue owner only
+      match /liveAlerts/{alertId} {
+        allow read: if isAuthenticated() &&
+          get(/databases/$(database)/documents/publicRestaurants/$(restaurantSlug)).data.ownerUid == request.auth.uid;
+        allow create: if request.resource.data.keys().hasAll(['id', 'tableNumber', 'tableToken', 'type', 'message', 'acknowledged', 'createdAt']) &&
+          request.resource.data.acknowledged == false &&
+          request.resource.data.type in ['need_water', 'extra_cutlery', 'call_server', 'high_five_chef', 'payment_done'];
+        allow update: if isAuthenticated() &&
+          get(/databases/$(database)/documents/publicRestaurants/$(restaurantSlug)).data.ownerUid == request.auth.uid &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['acknowledged']);
+        allow delete: if false;
+      }
+    }
+
+    // Write-only public contact inquiries (cannot be read or modified from clients)
+    match /publicInquiries/{inquiryId} {
+      allow create: if request.resource.data.keys().hasAll(['name', 'email', 'restaurantName', 'message', 'createdAt']) &&
+        request.resource.data.name is string &&
+        request.resource.data.email is string &&
+        request.resource.data.message is string &&
+        request.resource.data.message.size() >= 10 &&
+        request.resource.data.message.size() <= 3000;
+      allow read, update, delete: if false;
     }
 
     // Server-Only System Collections

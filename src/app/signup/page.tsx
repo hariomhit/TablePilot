@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { Wordmark } from "@/components/brand/Wordmark";
 import { Button, Input, PasswordInput, Select, Checkbox } from "@/components/ui";
 import { getClientAuth } from "@/lib/firebase/client";
-import { createUserWithEmailAndPassword } from "firebase/auth";
+import { createUserWithEmailAndPassword, updateProfile } from "firebase/auth";
 import { Sparkles, ArrowRight, ArrowLeft, ShieldCheck, Check } from "lucide-react";
 import { validateClientEnv } from "@/lib/firebase/config";
 import { useAuth } from "@/lib/auth/AuthContext";
@@ -71,8 +71,24 @@ export default function SignupPage() {
         throw new Error("Firebase Auth client is not initialized.");
       }
 
-      await createUserWithEmailAndPassword(auth, email, password);
-      router.push("/onboarding");
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      if (fullName.trim()) {
+        await updateProfile(cred.user, { displayName: fullName.trim() });
+      }
+      try {
+        window.localStorage.setItem(
+          "tablepilot_pending_venue_setup",
+          JSON.stringify({
+            restaurantName: restaurantName.trim(),
+            city: city.trim(),
+            cuisineType,
+            branchCount,
+          })
+        );
+      } catch {
+        // ignore storage error
+      }
+      router.push("/onboarding/1");
     } catch (err: any) {
       console.error("Sign up error:", err);
       if (err.code === "auth/email-already-in-use") {

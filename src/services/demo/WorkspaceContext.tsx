@@ -1,6 +1,24 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { validateClientEnv } from "@/lib/firebase/config";
+import {
+  acknowledgeLiveAlertInFirestore,
+  bootstrapOrLoadOwnerWorkspace,
+  createLiveGuestOrderInFirestore,
+  loadPublicRestaurantFromFirestore,
+  saveOwnerMenuItem,
+  saveOwnerRestaurantSettings,
+  saveOwnerTable,
+  sendLiveTableAlertToFirestore,
+  subscribeLiveOrderFromFirestore,
+  subscribeLiveTableCartFromFirestore,
+  subscribeOwnerLiveAlertsFromFirestore,
+  subscribeOwnerLiveOrdersFromFirestore,
+  updateLiveOrderStageInFirestore,
+  writeLiveTableCartToFirestore,
+} from "@/services/firebase/liveSync";
 import {
   ActionCenterItem,
   AuditLogEntry,
@@ -101,6 +119,9 @@ interface WorkspaceContextValue {
   dishPasses: DishPass[];
   auditLogs: AuditLogEntry[];
   tableAlerts: TableServiceAlert[];
+  isFirebaseLiveSynced: boolean;
+  loadGuestVenueBySlug: (slug: string) => Promise<void>;
+  trackGuestOrderToken: (slug: string, orderToken: string) => () => void;
 
   // Guest Cart & Table Session (Synced per table)
   activeTableToken: string;
@@ -163,17 +184,22 @@ const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
+  const { session } = useAuth();
+  const envInfo = validateClientEnv();
+  const isConnectedMode = envInfo.isConnectedMode;
+
   const tabIdRef = useRef<string>(
     `tab_${Math.random().toString(36).slice(2, 9)}`
   );
   const channelRef = useRef<BroadcastChannel | null>(null);
+  const loadedGuestSlugRef = useRef<string | null>(null);
 
-  const [organization] = useState<Organization>(DEMO_ORG);
+  const [organization, setOrganization] = useState<Organization>(DEMO_ORG);
   const [restaurant, setRestaurant] = useState<Restaurant>(DEMO_RESTAURANT);
-  const [branches] = useState<Branch[]>(DEMO_BRANCHES);
+  const [branches, setBranches] = useState<Branch[]>(DEMO_BRANCHES);
   const [activeBranchId, setActiveBranchId] = useState<string>(DEMO_BRANCHES[0].id);
   const [tables, setTables] = useState<DiningTable[]>(DEMO_TABLES);
-  const [categories] = useState<MenuCategory[]>(DEMO_CATEGORIES);
+  const [categories, setCategories] = useState<MenuCategory[]>(DEMO_CATEGORIES);
   const [menuItems, setMenuItems] = useState<MenuItem[]>(DEMO_MENU_ITEMS);
   const [ingredients, setIngredients] = useState<Ingredient[]>(DEMO_INGREDIENTS);
   const [recipes] = useState<Recipe[]>(DEMO_RECIPES);
@@ -194,6 +220,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const [dishPasses] = useState<DishPass[]>(DEMO_DISH_PASSES);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(DEMO_AUDIT_LOGS);
   const [tableAlerts, setTableAlerts] = useState<TableServiceAlert[]>([]);
+  const [isFirebaseLiveSynced, setIsFirebaseLiveSynced] = useState<boolean>(false);
 
   const [activeTableToken, setActiveTableToken] = useState<string>("demo-table-04");
   const [tableCarts, setTableCarts] = useState<Record<string, CartItem[]>>({});
@@ -235,6 +262,181 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       return () => ch.close();
     }
   }, []);
+
+  // Real Firebase Owner Provisioning & Real-Time Firestore Listeners (Connected Mode)
+  useEffect(() => {
+    if (!isConnectedMode || !session || session.isDemo || !session.uid) {
+      return;
+    }
+
+    let cancelled = false;
+    let unsubOrders: (() => void) | null = null;
+    let unsubAlerts: (() => void) | null = null;
+
+    const initLiveOwner = async () => {
+      try {
+        let pendingVenue: { restaurantName?: string; city?: string } | null = null;
+        try {
+          const rawPending = window.localStorage.getItem("tablepilot_pending_venue_setup");
+          if (rawPending) {
+            pendingVenue = JSON.parse(rawPending);
+            window.localStorage.removeItem("tablepilot_pending_venue_setup");
+          }
+        } catch {
+          // ignore
+        }
+
+        const loaded = await bootstrapOrLoadOwnerWorkspace({
+          uid: session.uid,
+          email: session.email || "",
+          displayName: session.displayName || "",
+          seedRestaurant: DEMO_RESTAURANT,
+          seedBranch: DEMO_BRANCHES[0],
+          seedCategories: DEMO_CATEGORIES,
+          seedMenuItems: DEMO_MENU_ITEMS,
+          seedTables: DEMO_TABLES,
+          pendingVenue,
+        });
+
+        if (cancelled || !loaded) return;
+
+        setOrganization((prev) => ({
+          ...prev,
+          id: loaded.orgId,
+          name: loaded.restaurant.name,
+          ownerUid: session.uid,
+        }));
+        setRestaurant(loaded.restaurant);
+        setBranches(loaded.branches);
+        setActiveBranchId(loaded.branches[0]?.id || "branch_main");
+        setCategories(loaded.categories);
+        setMenuItems(loaded.menuItems);
+        setTables(loaded.tables);
+        if (loaded.tables[1]?.token) {
+          setActiveTableToken(loaded.tables[1].token);
+        }
+        setIsFirebaseLiveSynced(true);
+
+        // Subscribe to real-time guest orders & table alerts from any device
+        unsubOrders = subscribeOwnerLiveOrdersFromFirestore(
+          loaded.restaurant.slug,
+          (liveOrders) => {
+            if (cancelled || liveOrders.length === 0) return;
+            setOrders(liveOrders);
+            const rebuiltTickets: KitchenTicket[] = liveOrders.map((o) => ({
+              id: `kds_${o.id}`,
+              orderId: o.id,
+              orderNumber: o.orderNumber,
+              tableNumber: o.tableNumber,
+              tableToken: o.tableToken,
+              branchId: o.branchId,
+              station: o.items[0]?.station || "hot_line",
+              status: o.status,
+              items: o.items,
+              priority: "normal",
+              createdAt: o.createdAt,
+              updatedAt: o.updatedAt,
+            }));
+            setKdsTickets(rebuiltTickets);
+          }
+        );
+
+        unsubAlerts = subscribeOwnerLiveAlertsFromFirestore(
+          loaded.restaurant.slug,
+          (liveAlerts) => {
+            if (cancelled || liveAlerts.length === 0) return;
+            setTableAlerts(liveAlerts);
+          }
+        );
+      } catch (err) {
+        console.warn("[TablePilot Owner Firestore Sync Fallback]:", err);
+      }
+    };
+
+    initLiveOwner();
+
+    return () => {
+      cancelled = true;
+      unsubOrders?.();
+      unsubAlerts?.();
+    };
+  }, [isConnectedMode, session]);
+
+  const loadGuestVenueBySlug = useCallback(
+    async (slug: string) => {
+      if (!isConnectedMode || !slug || loadedGuestSlugRef.current === slug) return;
+      loadedGuestSlugRef.current = slug;
+      try {
+        const snapshot = await loadPublicRestaurantFromFirestore(slug);
+        if (!snapshot) return;
+        setRestaurant((prev) => ({
+          ...prev,
+          slug: snapshot.restaurant.slug,
+          name: snapshot.restaurant.name,
+          cuisineTypes: snapshot.restaurant.cuisineTypes || prev.cuisineTypes,
+          upiId: snapshot.restaurant.upiId ?? prev.upiId,
+          upiPayeeName: snapshot.restaurant.upiPayeeName ?? prev.upiPayeeName,
+          taxConfig: snapshot.restaurant.taxConfig || prev.taxConfig,
+        }));
+        if (snapshot.categories.length > 0) setCategories(snapshot.categories);
+        if (snapshot.menuItems.length > 0) setMenuItems(snapshot.menuItems);
+        if (snapshot.tables.length > 0) {
+          setTables(snapshot.tables);
+          setActiveTableToken((prevToken) =>
+            snapshot.tables.some((t) => t.token === prevToken)
+              ? prevToken
+              : snapshot.tables[1]?.token || snapshot.tables[0].token
+          );
+        }
+        setIsFirebaseLiveSynced(true);
+      } catch (err) {
+        console.warn("[TablePilot Public Venue Load]", err);
+      }
+    },
+    [isConnectedMode]
+  );
+
+  // Sync active table cart across phones in real time when connected to Firestore
+  useEffect(() => {
+    if (!isConnectedMode || !restaurant.slug || !activeTableToken) return;
+    const unsub = subscribeLiveTableCartFromFirestore(
+      restaurant.slug,
+      activeTableToken,
+      (remoteCart, remoteScratch) => {
+        setTableCarts((prev) => {
+          const currentJson = JSON.stringify(prev[activeTableToken] || []);
+          const nextJson = JSON.stringify(remoteCart);
+          if (currentJson === nextJson) return prev;
+          return { ...prev, [activeTableToken]: remoteCart };
+        });
+        setScratchDiscountPaise((prev) => (prev === remoteScratch ? prev : remoteScratch));
+      }
+    );
+    return () => {
+      unsub?.();
+    };
+  }, [isConnectedMode, restaurant.slug, activeTableToken]);
+
+  const trackGuestOrderToken = useCallback(
+    (slug: string, orderToken: string) => {
+      if (!isConnectedMode || !slug || !orderToken) return () => {};
+      const unsub = subscribeLiveOrderFromFirestore(slug, orderToken, (remoteOrder) => {
+        setOrders((prev) => {
+          const exists = prev.some((o) => o.orderToken === remoteOrder.orderToken);
+          if (exists) {
+            return prev.map((o) =>
+              o.orderToken === remoteOrder.orderToken ? remoteOrder : o
+            );
+          }
+          return [remoteOrder, ...prev];
+        });
+      });
+      return () => {
+        unsub?.();
+      };
+    },
+    [isConnectedMode]
+  );
 
   const broadcastSync = (patch: Omit<SyncPayload, "senderId">) => {
     const fullPayload: SyncPayload = {
@@ -282,6 +484,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const nextList = updater(prevList);
       const nextMap = { ...prevMap, [activeTableToken]: nextList };
       broadcastSync({ tableCarts: nextMap });
+      if (isConnectedMode && restaurant.slug) {
+        void writeLiveTableCartToFirestore(
+          restaurant.slug,
+          activeTableToken,
+          nextList,
+          nextList.length === 0 ? 0 : scratchDiscountPaise
+        ).catch((err) => console.warn("[TablePilot Cart Sync]", err));
+      }
       return nextMap;
     });
     setCurrentQuote(null);
@@ -416,6 +626,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       return next;
     });
 
+    if (isConnectedMode && restaurant.slug) {
+      void sendLiveTableAlertToFirestore(restaurant.slug, alert).catch((err) =>
+        console.warn("[TablePilot Alert Firestore Write]", err)
+      );
+    }
+
     return alert;
   };
 
@@ -427,6 +643,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       broadcastSync({ tableAlerts: next });
       return next;
     });
+
+    if (isConnectedMode && restaurant.slug) {
+      void acknowledgeLiveAlertInFirestore(restaurant.slug, alertId).catch(
+        (err) => console.warn("[TablePilot Alert Ack Write]", err)
+      );
+    }
   };
 
   const grantNextVisitCashback = (amountPaise: number, orderNumber: string) => {
@@ -589,6 +811,18 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       tableCarts: nextCarts,
     });
 
+    if (isConnectedMode && restaurant.slug) {
+      void createLiveGuestOrderInFirestore(restaurant.slug, newOrder).catch((err) =>
+        console.warn("[TablePilot Live Order Write]", err)
+      );
+      void sendLiveTableAlertToFirestore(restaurant.slug, alert).catch((err) =>
+        console.warn("[TablePilot Live Pay Alert Write]", err)
+      );
+      void writeLiveTableCartToFirestore(restaurant.slug, activeTableToken, [], 0).catch(
+        (err) => console.warn("[TablePilot Clear Cart Write]", err)
+      );
+    }
+
     recordAudit("GUEST_ORDER_PLACED", "order", orderId, {
       tableNumber: matchedTable.tableNumber,
       totalPaise: newOrder.totalPaise,
@@ -611,11 +845,21 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     setKdsTickets(nextTickets);
 
     if (targetOrderId) {
-      const nextOrders = orders.map((o) =>
-        o.id === targetOrderId ? { ...o, status, updatedAt: now } : o
-      );
+      let targetOrderToken = "";
+      const nextOrders = orders.map((o) => {
+        if (o.id === targetOrderId) {
+          targetOrderToken = o.orderToken;
+          return { ...o, status, updatedAt: now };
+        }
+        return o;
+      });
       setOrders(nextOrders);
       broadcastSync({ orders: nextOrders, kdsTickets: nextTickets });
+      if (isConnectedMode && restaurant.slug && targetOrderToken) {
+        void updateLiveOrderStageInFirestore(restaurant.slug, targetOrderToken, status).catch(
+          (err) => console.warn("[TablePilot KDS Stage Sync]", err)
+        );
+      }
       recordAudit("KDS_STATUS_TRANSITION", "kdsTicket", ticketId, {
         status,
         orderId: targetOrderId,
@@ -625,34 +869,54 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const transitionOrderStage = (orderId: string, status: OrderTicketStatus) => {
     const now = Date.now();
-    const nextOrders = orders.map((o) =>
-      o.id === orderId ? { ...o, status, updatedAt: now } : o
-    );
+    let targetOrderToken = "";
+    const nextOrders = orders.map((o) => {
+      if (o.id === orderId) {
+        targetOrderToken = o.orderToken;
+        return { ...o, status, updatedAt: now };
+      }
+      return o;
+    });
     const nextTickets = kdsTickets.map((t) =>
       t.orderId === orderId ? { ...t, status, updatedAt: now } : t
     );
     setOrders(nextOrders);
     setKdsTickets(nextTickets);
     broadcastSync({ orders: nextOrders, kdsTickets: nextTickets });
+    if (isConnectedMode && restaurant.slug && targetOrderToken) {
+      void updateLiveOrderStageInFirestore(restaurant.slug, targetOrderToken, status).catch(
+        (err) => console.warn("[TablePilot Order Stage Sync]", err)
+      );
+    }
     recordAudit("OWNER_ORDER_STAGE_TRANSITION", "order", orderId, { status });
   };
 
   const toggleTableToken = (tableId: string) => {
-    setTables((prev) =>
-      prev.map((t) =>
-        t.id === tableId ? { ...t, isTokenActive: !t.isTokenActive } : t
-      )
+    const updatedTables = tables.map((t) =>
+      t.id === tableId ? { ...t, isTokenActive: !t.isTokenActive } : t
     );
+    setTables(updatedTables);
+    const updated = updatedTables.find((t) => t.id === tableId);
+    if (isConnectedMode && session && !session.isDemo && updated) {
+      void saveOwnerTable(session.uid, organization.id, restaurant, updated, updatedTables).catch(
+        (err) => console.warn("[TablePilot Toggle Table Write]", err)
+      );
+    }
     recordAudit("TABLE_TOKEN_TOGGLED", "table", tableId, {});
   };
 
   const regenerateTableToken = (tableId: string) => {
     const newToken = `tp-${Math.random().toString(36).slice(2, 10)}`;
-    setTables((prev) =>
-      prev.map((t) =>
-        t.id === tableId ? { ...t, token: newToken, isTokenActive: true } : t
-      )
+    const updatedTables = tables.map((t) =>
+      t.id === tableId ? { ...t, token: newToken, isTokenActive: true } : t
     );
+    setTables(updatedTables);
+    const updated = updatedTables.find((t) => t.id === tableId);
+    if (isConnectedMode && session && !session.isDemo && updated) {
+      void saveOwnerTable(session.uid, organization.id, restaurant, updated, updatedTables).catch(
+        (err) => console.warn("[TablePilot Regen Table Write]", err)
+      );
+    }
     recordAudit("TABLE_TOKEN_REGENERATED", "table", tableId, { newToken });
   };
 
@@ -661,39 +925,67 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   ) => {
     const id = `tbl_${Date.now()}`;
     const token = `tp-${Math.random().toString(36).slice(2, 10)}`;
-    setTables((prev) => [...prev, { ...table, id, token, isTokenActive: true }]);
+    const newTable: DiningTable = { ...table, id, token, isTokenActive: true };
+    const nextTables = [...tables, newTable];
+    setTables(nextTables);
+    if (isConnectedMode && session && !session.isDemo) {
+      void saveOwnerTable(session.uid, organization.id, restaurant, newTable, nextTables).catch(
+        (err) => console.warn("[TablePilot Add Table Write]", err)
+      );
+    }
     recordAudit("TABLE_CREATED", "table", id, { tableNumber: table.tableNumber });
   };
 
   const toggleMenuItemAvailability = (itemId: string) => {
-    setMenuItems((prev) =>
-      prev.map((m) =>
-        m.id === itemId ? { ...m, isAvailable: !m.isAvailable } : m
-      )
+    const nextMenu = menuItems.map((m) =>
+      m.id === itemId ? { ...m, isAvailable: !m.isAvailable } : m
     );
+    setMenuItems(nextMenu);
+    const updated = nextMenu.find((m) => m.id === itemId);
+    if (isConnectedMode && session && !session.isDemo && updated) {
+      void saveOwnerMenuItem(session.uid, organization.id, restaurant, updated).catch(
+        (err) => console.warn("[TablePilot Menu Avail Write]", err)
+      );
+    }
   };
 
   const updateMenuItemPrice = (itemId: string, newPricePaise: number) => {
-    setMenuItems((prev) =>
-      prev.map((m) =>
-        m.id === itemId ? { ...m, pricePaise: newPricePaise } : m
-      )
+    const nextMenu = menuItems.map((m) =>
+      m.id === itemId ? { ...m, pricePaise: newPricePaise } : m
     );
+    setMenuItems(nextMenu);
+    const updated = nextMenu.find((m) => m.id === itemId);
+    if (isConnectedMode && session && !session.isDemo && updated) {
+      void saveOwnerMenuItem(session.uid, organization.id, restaurant, updated).catch(
+        (err) => console.warn("[TablePilot Menu Price Write]", err)
+      );
+    }
     recordAudit("MENU_PRICE_UPDATED", "menuItem", itemId, { newPricePaise });
   };
 
   const approveMenuItemAllergens = (itemId: string) => {
-    setMenuItems((prev) =>
-      prev.map((m) =>
-        m.id === itemId ? { ...m, allergenReviewed: true, isPublished: true } : m
-      )
+    const nextMenu = menuItems.map((m) =>
+      m.id === itemId ? { ...m, allergenReviewed: true, isPublished: true } : m
     );
+    setMenuItems(nextMenu);
+    const updated = nextMenu.find((m) => m.id === itemId);
+    if (isConnectedMode && session && !session.isDemo && updated) {
+      void saveOwnerMenuItem(session.uid, organization.id, restaurant, updated).catch(
+        (err) => console.warn("[TablePilot Menu Allergen Write]", err)
+      );
+    }
     recordAudit("MENU_ALLERGEN_APPROVED", "menuItem", itemId, {});
   };
 
   const addMenuItem = (item: Omit<MenuItem, "id">) => {
     const id = `item_${Date.now()}`;
-    setMenuItems((prev) => [...prev, { ...item, id }]);
+    const created: MenuItem = { ...item, id };
+    setMenuItems((prev) => [...prev, created]);
+    if (isConnectedMode && session && !session.isDemo) {
+      void saveOwnerMenuItem(session.uid, organization.id, restaurant, created).catch(
+        (err) => console.warn("[TablePilot Add Menu Write]", err)
+      );
+    }
     recordAudit("MENU_ITEM_ADDED", "menuItem", id, { name: item.name });
   };
 
@@ -865,6 +1157,16 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     const next = { ...restaurant, ...patch, updatedAt: Date.now() };
     setRestaurant(next);
     broadcastSync({ restaurant: next });
+    if (isConnectedMode && session && !session.isDemo) {
+      void saveOwnerRestaurantSettings(
+        session.uid,
+        organization.id,
+        next,
+        categories,
+        menuItems,
+        tables
+      ).catch((err) => console.warn("[TablePilot Settings Write]", err));
+    }
     recordAudit("RESTAURANT_SETTINGS_UPDATED", "restaurant", restaurant.id, patch);
   };
 
@@ -893,6 +1195,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         dishPasses,
         auditLogs,
         tableAlerts,
+        isFirebaseLiveSynced,
+        loadGuestVenueBySlug,
+        trackGuestOrderToken,
         activeTableToken,
         setActiveTableToken,
         cart,

@@ -6,7 +6,8 @@ import { Footer } from "@/components/layout/Footer";
 import { brandConfig } from "@/config/brand";
 import { Button, Input, Textarea } from "@/components/ui";
 import { validateClientEnv } from "@/lib/firebase/config";
-import { Mail, Phone, MapPin, AlertCircle, ArrowRight } from "lucide-react";
+import { submitPublicInquiryToFirestore } from "@/services/firebase/liveSync";
+import { Mail, Phone, MapPin, AlertCircle, ArrowRight, CheckCircle2 } from "lucide-react";
 
 export default function ContactPage() {
   const envInfo = validateClientEnv();
@@ -38,9 +39,26 @@ export default function ContactPage() {
         return;
       }
 
-      // Connected mode would dispatch via verified Cloud Function endpoint
+      // Connected mode persists inquiry to Firestore /publicInquiries
+      const inquiryId = await submitPublicInquiryToFirestore({
+        name,
+        email,
+        phone,
+        restaurantName,
+        message,
+      });
       setStatusNotice(
-        `Configured backend inquiry endpoint is required before live submission. Please contact ${brandConfig.contact.supportEmail}.`
+        `Thank you! Your inquiry (${inquiryId}) has been saved to TablePilot Firebase. Our team will reach out to ${email} shortly.`
+      );
+      setName("");
+      setEmail("");
+      setPhone("");
+      setRestaurantName("");
+      setMessage("");
+    } catch (err: any) {
+      setErrorMsg(
+        err?.message ||
+          `Could not submit inquiry right now. Please email ${brandConfig.contact.supportEmail} directly.`
       );
     } finally {
       setIsLoading(false);
