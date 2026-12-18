@@ -66,6 +66,8 @@ export interface Restaurant {
   serviceModes: ("dine_in" | "takeaway" | "delivery")[];
   gstin?: string;
   fssaiNumber?: string;
+  upiId?: string;
+  upiPayeeName?: string;
   logoUrl?: string;
   coverImageUrl?: string;
   taxConfig: {
@@ -202,6 +204,8 @@ export interface MenuItem {
   recipeId?: string;
   confirmedCostPaise?: number;
   tags?: string[]; // e.g. ["spicy", "chef-special", "rainy-day"]
+  isHighProtein?: boolean;
+  isChefSecret?: boolean;
 }
 
 export interface Ingredient {
@@ -490,4 +494,22 @@ export interface AuditLogEntry {
   resourceId: string;
   details: Record<string, unknown>;
   timestamp: number;
+}
+
+export type TableServiceAlertType =
+  | "need_water"
+  | "extra_cutlery"
+  | "call_server"
+  | "high_five_chef"
+  | "payment_done";
+
+export interface TableServiceAlert {
+  id: string;
+  tableNumber: string;
+  tableToken: string;
+  type: TableServiceAlertType;
+  message: string;
+  amountPaise?: number;
+  timestamp: number;
+  acknowledged: boolean;
 }

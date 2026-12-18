@@ -85,10 +85,10 @@ export default function PricingPage() {
                 </ul>
               </div>
               <Link
-                href="/signup"
+                href="/app/billing?plan=starter"
                 className="w-full h-12 flex items-center justify-center font-semibold text-sm text-burgundy border border-burgundy hover:bg-roseSurface/40 rounded-tp"
               >
-                Start Starter Trial
+                Subscribe to Starter
               </Link>
             </div>
 
@@ -126,10 +126,10 @@ export default function PricingPage() {
                 </ul>
               </div>
               <Link
-                href="/signup"
+                href="/app/billing?plan=growth"
                 className="w-full h-12 flex items-center justify-center font-bold text-sm text-darkSurface bg-champagne hover:bg-champagne-light rounded-tp"
               >
-                Start 14-Day Free Trial
+                Subscribe to Pro Growth
               </Link>
             </div>
 
@@ -167,10 +167,10 @@ export default function PricingPage() {
                 </ul>
               </div>
               <Link
-                href="/contact"
+                href="/app/billing?plan=autopilot_pro"
                 className="w-full h-12 flex items-center justify-center font-semibold text-sm text-mainText bg-canvas-subtle hover:bg-canvas border border-tpBorder-strong rounded-tp"
               >
-                Contact Sales
+                Subscribe to Enterprise
               </Link>
             </div>
           </div>

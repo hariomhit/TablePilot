@@ -5,10 +5,19 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { GuestShell } from "@/components/layout/GuestShell";
 import { Badge, Button, Card, EmptyState, useToast } from "@/components/ui";
+import { ScratchCardModal } from "@/components/guest/ScratchCardModal";
 import { useWorkspace } from "@/services/demo/WorkspaceContext";
 import { formatPaise, sumPaise } from "@/lib/money/paise";
 import { isQuoteValid } from "@/lib/engines/quoteEngine";
-import { ArrowRight, Clock, RefreshCw, ShieldCheck } from "lucide-react";
+import {
+  ArrowRight,
+  Clock,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Users,
+} from "lucide-react";
 
 export default function GuestCartPage({
   params,
@@ -19,19 +28,29 @@ export default function GuestCartPage({
   const { showToast } = useToast();
   const {
     cart,
+    menuItems,
+    addToCart,
     updateCartQuantity,
     currentQuote,
     generateCartQuote,
+    scratchDiscountPaise,
+    setScratchDiscountPaise,
     restaurant,
+    tables,
+    activeTableToken,
   } = useWorkspace();
 
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [scratchModalOpen, setScratchModalOpen] = useState(false);
+
+  const activeTable =
+    tables.find((t) => t.token === activeTableToken) || tables[1];
 
   useEffect(() => {
     if (cart.length > 0 && !currentQuote) {
-      generateCartQuote(0);
+      generateCartQuote(scratchDiscountPaise);
     }
-  }, [cart.length, currentQuote, generateCartQuote]);
+  }, [cart.length, currentQuote, generateCartQuote, scratchDiscountPaise]);
 
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 1000);
@@ -51,19 +70,38 @@ export default function GuestCartPage({
     );
   }
 
-  const quote = currentQuote || generateCartQuote(0);
+  const quote = currentQuote || generateCartQuote(scratchDiscountPaise);
   const valid = isQuoteValid(quote, nowMs);
   const remainingSec = Math.max(0, Math.floor((quote.expiresAt - nowMs) / 1000));
   const remMin = Math.floor(remainingSec / 60);
   const remSec = remainingSec % 60;
 
+  // Smart "Pairs well with..." upsells not yet in cart
+  const cartItemIds = new Set(cart.map((c) => c.menuItem.id));
+  const upsellCandidates = menuItems
+    .filter(
+      (m) =>
+        m.isAvailable &&
+        m.isPublished &&
+        !m.isChefSecret &&
+        !cartItemIds.has(m.id) &&
+        (m.categoryId === "cat_breads" || m.categoryId === "cat_desserts")
+    )
+    .slice(0, 2);
+
   return (
     <GuestShell restaurantSlug={params.restaurantSlug} hideAssistantOrb>
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h1 className="font-serif text-2xl font-bold text-mainText">
-            Review Table Order
-          </h1>
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 className="font-serif text-2xl font-bold text-mainText">
+              {activeTable?.tableNumber} Shared Cart
+            </h1>
+            <span className="text-xs text-mainText-muted inline-flex items-center gap-1">
+              <Users className="w-3.5 h-3.5 text-burgundy" />
+              Synced live for your table session
+            </span>
+          </div>
           <Badge variant={valid ? "success" : "danger"} size="sm">
             <Clock className="w-3 h-3" />
             {valid
@@ -73,13 +111,16 @@ export default function GuestCartPage({
         </div>
 
         {/* Cart Line Items */}
-        <Card padding="md" className="divide-y divide-tpBorder">
+        <Card padding="md" className="rounded-2xl divide-y divide-tpBorder">
           {cart.map((c) => {
             const modSum = sumPaise(c.modifiers.map((m) => m.pricePaise));
             const lineTotal = (c.unitPricePaise + modSum) * c.quantity;
 
             return (
-              <div key={c.id} className="py-3.5 first:pt-0 last:pb-0 flex items-start justify-between gap-4">
+              <div
+                key={c.id}
+                className="py-3.5 first:pt-0 last:pb-0 flex items-start justify-between gap-4"
+              >
                 <div className="space-y-1">
                   <div className="font-semibold text-sm text-mainText">
                     {c.menuItem.name}{" "}
@@ -128,8 +169,79 @@ export default function GuestCartPage({
           })}
         </Card>
 
+        {/* Smart Upsell Banner: "Pairs well with..." */}
+        {upsellCandidates.length > 0 && (
+          <div className="p-4 rounded-2xl bg-roseSurface/50 border border-burgundy/20 space-y-3">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-burgundy">
+              <Sparkles className="w-4 h-4" />
+              <span>Pairs Well With Your Order</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {upsellCandidates.map((u) => (
+                <div
+                  key={u.id}
+                  className="p-2.5 rounded-xl bg-white border border-tpBorder flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold text-mainText block truncate">
+                      {u.name}
+                    </span>
+                    <span className="text-[11px] font-mono text-burgundy">
+                      {formatPaise(u.pricePaise)}
+                    </span>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      addToCart({
+                        id: `ci_up_${Date.now()}_${u.id}`,
+                        menuItem: u,
+                        unitPricePaise: u.pricePaise,
+                        quantity: 1,
+                        modifiers: [],
+                      });
+                      showToast(`Added ${u.name} to cart.`, "success");
+                    }}
+                    leftIcon={<Plus className="w-3 h-3" />}
+                  >
+                    Add
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Interactive Scratch Card Promo */}
+        <div className="p-4 rounded-2xl bg-gradient-to-r from-champagne-subtle to-white border border-champagne/40 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <span className="text-xs font-bold uppercase tracking-wider text-champagne-dark block">
+              Table Scratch &amp; Win
+            </span>
+            <p className="text-xs text-mainText">
+              {scratchDiscountPaise > 0
+                ? `🎉 Applied ${formatPaise(scratchDiscountPaise)} instant scratch discount!`
+                : "Scratch to win an instant reward before paying your bill."}
+            </p>
+          </div>
+          {scratchDiscountPaise === 0 ? (
+            <Button
+              size="sm"
+              className="bg-champagne hover:bg-champagne-dark text-darkSurface border-champagne-dark"
+              onClick={() => setScratchModalOpen(true)}
+            >
+              Scratch Card ✨
+            </Button>
+          ) : (
+            <Badge variant="success" size="sm">
+              -{formatPaise(scratchDiscountPaise)} Applied
+            </Badge>
+          )}
+        </div>
+
         {/* Authoritative Quote Breakdown */}
-        <Card padding="md" className="space-y-3 bg-white">
+        <Card padding="md" className="rounded-2xl space-y-3 bg-white">
           <div className="flex items-center justify-between text-xs text-mainText-muted">
             <span>Server-Calculated Quote ID</span>
             <span className="font-mono">{quote.quoteId}</span>
@@ -139,6 +251,12 @@ export default function GuestCartPage({
               <span className="text-mainText-muted">Item Subtotal</span>
               <span className="font-mono">{formatPaise(quote.subtotalPaise)}</span>
             </div>
+            {quote.discountPaise > 0 && (
+              <div className="flex justify-between text-emerald-700 font-medium">
+                <span>Scratch / Reward Discount</span>
+                <span className="font-mono">-{formatPaise(quote.discountPaise)}</span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="text-mainText-muted">
                 GST ({restaurant.taxConfig.gstPercentage}%)
@@ -153,7 +271,7 @@ export default function GuestCartPage({
             </div>
             <div className="flex justify-between text-base font-bold text-mainText border-t border-tpBorder pt-2.5">
               <span>Final Payable Total</span>
-              <span className="font-mono text-burgundy">
+              <span className="font-mono text-burgundy-deep">
                 {formatPaise(quote.totalPaise)}
               </span>
             </div>
@@ -169,9 +287,9 @@ export default function GuestCartPage({
         <div className="flex flex-col sm:flex-row gap-3">
           {!valid ? (
             <Button
-              className="w-full h-12"
+              className="w-full h-12 rounded-2xl"
               onClick={() => {
-                generateCartQuote(0);
+                generateCartQuote(scratchDiscountPaise);
                 showToast("Quote refreshed against current menu prices.", "info");
               }}
               leftIcon={<RefreshCw className="w-4 h-4" />}
@@ -181,14 +299,24 @@ export default function GuestCartPage({
           ) : (
             <Link
               href={`/r/${params.restaurantSlug}/checkout`}
-              className="w-full h-12 inline-flex items-center justify-center gap-2 text-base font-semibold text-white bg-burgundy hover:bg-burgundy-hover rounded-tp shadow-card"
+              className="w-full h-12 inline-flex items-center justify-center gap-2 text-base font-semibold text-white bg-burgundy-deep hover:bg-burgundy rounded-2xl shadow-card transition-all"
             >
-              <span>Proceed to Checkout • {formatPaise(quote.totalPaise)}</span>
+              <span>Proceed to UPI &amp; Checkout • {formatPaise(quote.totalPaise)}</span>
               <ArrowRight className="w-4 h-4" />
             </Link>
           )}
         </div>
       </div>
+
+      <ScratchCardModal
+        isOpen={scratchModalOpen}
+        onClose={() => setScratchModalOpen(false)}
+        onRewardWon={(paise, label) => {
+          setScratchDiscountPaise(paise);
+          generateCartQuote(paise);
+          showToast(`Unlocked ${label}!`, "success");
+        }}
+      />
     </GuestShell>
   );
 }

@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { Wordmark } from "@/components/brand/Wordmark";
 import { ModeBadge } from "@/components/brand/ModeBadge";
 import { Drawer } from "@/components/ui";
+import { ProfileMenu } from "@/components/auth/ProfileMenu";
 import { useWorkspace } from "@/services/demo/WorkspaceContext";
 import {
   LayoutDashboard,
@@ -29,6 +30,7 @@ import {
   Flame,
   Menu,
   ExternalLink,
+  CreditCard,
 } from "lucide-react";
 
 const OWNER_NAV = [
@@ -48,7 +50,8 @@ const OWNER_NAV = [
   { label: "Reports", href: "/app/reports", icon: BarChart3 },
   { label: "Staff", href: "/app/staff", icon: UserCog },
   { label: "Integrations", href: "/app/integrations", icon: Plug },
-  { label: "Settings", href: "/app/settings", icon: Settings },
+  { label: "Subscription & Plan", href: "/app/billing", icon: CreditCard },
+  { label: "Settings & UPI QR", href: "/app/settings", icon: Settings },
   { label: "Help", href: "/app/help", icon: HelpCircle },
 ];
 
@@ -116,10 +119,10 @@ export const OwnerShell: React.FC<{
           <ExternalLink className="w-3 h-3" />
         </Link>
         <Link
-          href="/q/demo-table-04"
+          href="/table/4"
           className="flex items-center justify-between px-3 py-2 rounded-tp text-xs font-medium text-mainText hover:bg-canvas-subtle"
         >
-          <span>Guest QR (Table 04)</span>
+          <span>Guest Table #4 QR</span>
           <ExternalLink className="w-3 h-3" />
         </Link>
       </div>
@@ -129,7 +132,7 @@ export const OwnerShell: React.FC<{
   return (
     <div className="min-h-screen bg-canvas text-mainText flex flex-col">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 bg-white border-b border-tpBorder px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-30 bg-white/85 backdrop-blur-md border-b border-tpBorder px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -160,7 +163,8 @@ export const OwnerShell: React.FC<{
               </option>
             ))}
           </select>
-          <ModeBadge />
+          <ModeBadge className="hidden xl:inline-flex" />
+          <ProfileMenu />
         </div>
       </header>
 

@@ -38,6 +38,7 @@ export const GuestShell: React.FC<GuestShellProps> = ({
     cart,
     orders,
     requestTableAssistance,
+    sendTableServiceAlert,
   } = useWorkspace();
 
   const currentTable =
@@ -84,13 +85,13 @@ export const GuestShell: React.FC<GuestShellProps> = ({
   return (
     <div className="min-h-screen bg-canvas text-mainText flex flex-col pb-24">
       {/* Guest Venue Header */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-tpBorder px-4 py-3">
+      <header className="sticky top-0 z-30 bg-[#FAF7F2]/90 backdrop-blur-md border-b border-tpBorder px-4 py-3 shadow-sm">
         <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <Link
                 href={`/r/${restaurantSlug}/menu`}
-                className="font-serif font-bold text-lg text-mainText truncate hover:text-burgundy"
+                className="font-serif font-bold text-lg text-mainText truncate hover:text-[#4D0516]"
               >
                 {restaurant.name}
               </Link>
@@ -99,7 +100,7 @@ export const GuestShell: React.FC<GuestShellProps> = ({
               </Badge>
             </div>
             <span className="text-[11px] text-mainText-muted block truncate">
-              {currentTable?.zone || "Dining Hall"} • Browser QR Dining
+              {currentTable?.zone || "Dining Hall"} • Live Synced Table QR
             </span>
           </div>
 
@@ -108,9 +109,10 @@ export const GuestShell: React.FC<GuestShellProps> = ({
               type="button"
               onClick={() => {
                 requestTableAssistance(activeTableToken, "assistance");
-                showToast("Waiter notified for your table.", "success");
+                sendTableServiceAlert(activeTableToken, "call_server");
+                showToast("Server notified for your table.", "success");
               }}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-tp text-xs font-semibold text-burgundy bg-roseSurface hover:bg-roseSurface/80 border border-burgundy/20"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-[#4D0516] bg-roseSurface/80 hover:bg-roseSurface border border-[#4D0516]/20 transition-all active:scale-95"
               aria-label="Call waiter"
             >
               <Bell className="w-3.5 h-3.5" />

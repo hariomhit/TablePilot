@@ -10,6 +10,7 @@ export interface AuthSession {
   uid: string;
   email: string | null;
   displayName: string | null;
+  photoURL: string | null;
   emailVerified: boolean;
   role: UserRole;
   orgId: string;
@@ -47,6 +48,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
             uid: "demo_owner_01",
             email: "owner@junipercourtyard.demo",
             displayName: "Ananya Rao (Demo Owner)",
+            photoURL: null,
             emailVerified: true,
             role: "owner",
             orgId: "org_demo_juniper",
@@ -74,6 +76,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
           uid: fbUser.uid,
           email: fbUser.email,
           displayName: fbUser.displayName || fbUser.email,
+          photoURL: fbUser.photoURL,
           emailVerified: fbUser.emailVerified,
           role: "owner",
           orgId: "org_pending_lookup",
@@ -97,6 +100,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       uid: `demo_${params.role || "owner"}_01`,
       email: params.email,
       displayName: params.displayName || params.email.split("@")[0],
+      photoURL: null,
       emailVerified: true,
       role: params.role || "owner",
       orgId: "org_demo_juniper",

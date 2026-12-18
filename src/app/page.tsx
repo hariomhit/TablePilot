@@ -1082,10 +1082,10 @@ export default function MarketingHomePage() {
                 </div>
 
                 <Link
-                  href="/signup"
+                  href="/app/billing?plan=starter"
                   className="w-full h-12 flex items-center justify-center font-medium text-sm text-burgundy bg-transparent border border-burgundy hover:bg-roseSurface/40 rounded-tp transition-all"
                 >
-                  Start Starter Trial
+                  Choose {brandConfig.pricing.starter.name}
                 </Link>
               </div>
 
@@ -1148,10 +1148,10 @@ export default function MarketingHomePage() {
                 </div>
 
                 <Link
-                  href="/signup"
+                  href="/app/billing?plan=growth"
                   className="w-full h-12 flex items-center justify-center font-bold text-sm text-darkSurface bg-champagne hover:bg-champagne-light rounded-tp shadow-card transition-all"
                 >
-                  Start 14-Day Free Trial
+                  Choose {brandConfig.pricing.growth.name}
                 </Link>
               </div>
 
@@ -1210,10 +1210,10 @@ export default function MarketingHomePage() {
                 </div>
 
                 <Link
-                  href="/contact"
+                  href="/app/billing?plan=autopilot_pro"
                   className="w-full h-12 flex items-center justify-center font-medium text-sm text-mainText bg-canvas-subtle hover:bg-canvas border border-tpBorder-strong rounded-tp transition-all"
                 >
-                  Contact Sales
+                  Choose {brandConfig.pricing.autopilotPro.name}
                 </Link>
               </div>
             </div>

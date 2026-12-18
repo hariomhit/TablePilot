@@ -49,6 +49,8 @@ export const DEMO_RESTAURANT: Restaurant = {
   serviceModes: ["dine_in", "takeaway"],
   gstin: "29DEMOGST1234F1Z5",
   fssaiNumber: "11224334000999 (Demo)",
+  upiId: "juniper.courtyard@okicici",
+  upiPayeeName: "Juniper Courtyard & Bar",
   taxConfig: {
     gstPercentage: 5,
     serviceChargePercentage: 5,
@@ -254,6 +256,7 @@ export const DEMO_MENU_ITEMS: MenuItem[] = [
     recipeId: "rec_paneer_tikka",
     confirmedCostPaise: 14200, // ~62.6% margin
     tags: ["spicy", "tandoor", "bestseller", "rainy-day"],
+    isHighProtein: true,
   },
   {
     id: "item_burrata_pizza",
@@ -330,6 +333,7 @@ export const DEMO_MENU_ITEMS: MenuItem[] = [
     recipeId: "rec_dal_makhani",
     confirmedCostPaise: 11800, // ~71.9% margin -> high-margin reward candidate (>65%)
     tags: ["comfort", "jain", "rainy-day"],
+    isHighProtein: true,
   },
   {
     id: "item_garlic_naan",
@@ -374,6 +378,52 @@ export const DEMO_MENU_ITEMS: MenuItem[] = [
     isPublished: true,
     confirmedCostPaise: 8500, // 70.7% margin
     tags: ["dessert", "sweet"],
+  },
+  {
+    id: "item_secret_truffle_kulcha",
+    restaurantId: "rest_juniper_blr",
+    categoryId: "cat_breads",
+    name: "Chef's Smoked Truffle & Aged Cheddar Kulcha",
+    description: "Off-menu crisp tandoor kulcha stuffed with black truffle butter and mature cheddar.",
+    pricePaise: 24000,
+    imageUrl:
+      "https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?auto=format&fit=crop&w=700&q=80",
+    assetSource: "licensed_stock",
+    station: "tandoor",
+    prepMinutes: 8,
+    dietaryTags: ["veg"],
+    allergens: ["gluten", "dairy"],
+    allergenReviewed: true,
+    variants: [],
+    modifierGroups: [],
+    isAvailable: true,
+    isPublished: true,
+    confirmedCostPaise: 7200,
+    tags: ["secret", "chef-special"],
+    isChefSecret: true,
+  },
+  {
+    id: "item_secret_tres_leches",
+    restaurantId: "rest_juniper_blr",
+    categoryId: "cat_desserts",
+    name: "Chef's Saffron Pistachio Tres Leches",
+    description: "Secret evening sponge soaked in Kashmiri saffron milk with toasted Iranian pistachios.",
+    pricePaise: 28000,
+    imageUrl:
+      "https://images.unsplash.com/photo-1554118811-1e0d58224f24?auto=format&fit=crop&w=700&q=80",
+    assetSource: "licensed_stock",
+    station: "dessert",
+    prepMinutes: 5,
+    dietaryTags: ["veg", "eggless"],
+    allergens: ["dairy", "nuts", "gluten"],
+    allergenReviewed: true,
+    variants: [],
+    modifierGroups: [],
+    isAvailable: true,
+    isPublished: true,
+    confirmedCostPaise: 8200,
+    tags: ["secret", "dessert"],
+    isChefSecret: true,
   },
 ];
 

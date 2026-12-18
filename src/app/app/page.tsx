@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import Link from "next/link";
 import { OwnerShell } from "@/components/layout/OwnerShell";
 import { Badge, Button, Card, useToast } from "@/components/ui";
@@ -9,12 +9,35 @@ import { formatPaise, sumPaise } from "@/lib/money/paise";
 import {
   AlertCircle,
   ArrowRight,
+  BellRing,
   CheckCircle2,
+  ChefHat,
   DollarSign,
   History,
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
+
+function playChime() {
+  try {
+    const AudioCtx =
+      window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.35);
+  } catch {
+    // ignore browser audio policy blocks before user gesture
+  }
+}
 
 export default function OwnerOverviewPage() {
   const { showToast } = useToast();
@@ -26,10 +49,29 @@ export default function OwnerOverviewPage() {
     actionCenter,
     resolveActionCenterItem,
     auditLogs,
+    tableAlerts,
+    acknowledgeTableAlert,
+    transitionOrderStage,
   } = useWorkspace();
 
+  const seenAlertsRef = useRef<Set<string>>(new Set(tableAlerts.map((a) => a.id)));
+
+  useEffect(() => {
+    for (const alert of tableAlerts) {
+      if (!seenAlertsRef.current.has(alert.id) && !alert.acknowledged) {
+        seenAlertsRef.current.add(alert.id);
+        playChime();
+        showToast(
+          alert.message,
+          alert.type === "payment_done" ? "success" : "info"
+        );
+      }
+    }
+  }, [tableAlerts, showToast]);
+
   const nonRefundedOrders = orders.filter((o) => o.paymentStatus !== "refunded");
-  const todaySalesPaise = sumPaise(nonRefundedOrders.map((o) => o.totalPaise)) + 14661900; // Base demo shift + live demo orders
+  const todaySalesPaise =
+    sumPaise(nonRefundedOrders.map((o) => o.totalPaise)) + 14661900;
   const orderCount = nonRefundedOrders.length + 82;
   const avgBillPaise = Math.round(todaySalesPaise / Math.max(1, orderCount));
   const occupiedTables = tables.filter((t) => t.currentStatus !== "available").length;
@@ -43,16 +85,136 @@ export default function OwnerOverviewPage() {
   const expiryReviews = batches.filter((b) => b.safetyStatus === "review_required").length;
   const unconfirmedCosts = ingredients.filter((i) => !i.costConfirmed).length;
   const pendingActions = actionCenter.filter((a) => a.status === "pending");
+  const activeAlerts = tableAlerts.filter((a) => !a.acknowledged);
+  const liveOrders = orders.filter(
+    (o) => o.status !== "served" && o.status !== "cancelled"
+  );
 
   return (
     <OwnerShell
       title="Owner Overview"
-      subtitle="Three calm cards summarizing today's trade, ingredient margin health, and items requiring your review."
+      subtitle="Three calm cards summarizing today's trade, ingredient margin health, live guest alerts, and items requiring your review."
     >
+      {/* REAL-TIME TABLE SERVICE & PAYMENT ALERTS */}
+      {activeAlerts.length > 0 && (
+        <Card
+          padding="md"
+          className="rounded-2xl border-2 border-burgundy bg-roseSurface/40 space-y-3"
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 font-serif font-bold text-base text-burgundy-deep">
+              <BellRing className="w-5 h-5 animate-pulse" />
+              <span>Live Table Payments &amp; Service Alerts ({activeAlerts.length})</span>
+            </div>
+            <Badge variant="burgundy" size="sm">Real-Time Sync</Badge>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {activeAlerts.map((al) => (
+              <div
+                key={al.id}
+                className="p-3 rounded-xl bg-white border border-tpBorder flex items-center justify-between gap-3 shadow-fine"
+              >
+                <div className="min-w-0">
+                  <span className="font-bold text-xs sm:text-sm text-mainText block">
+                    {al.message}
+                  </span>
+                  <span className="text-[11px] text-mainText-muted font-mono">
+                    {new Date(al.timestamp).toLocaleTimeString()}
+                  </span>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => acknowledgeTableAlert(al.id)}
+                >
+                  Acknowledge
+                </Button>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {/* 1-CLICK LIVE ORDER PROGRESS CONTROLS */}
+      {liveOrders.length > 0 && (
+        <Card padding="md" className="rounded-2xl tp-luxury-card space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-tpBorder pb-3">
+            <div className="flex items-center gap-2 font-serif font-bold text-base text-mainText">
+              <ChefHat className="w-5 h-5 text-burgundy" />
+              <span>Live Guest Order Progress Controls</span>
+            </div>
+            <span className="text-xs text-mainText-muted">
+              1-click buttons sync directly with Guest Live Tracker
+            </span>
+          </div>
+          <div className="space-y-2.5">
+            {liveOrders.slice(0, 5).map((ord) => (
+              <div
+                key={ord.id}
+                className="p-3 rounded-xl bg-canvas-subtle border border-tpBorder flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-sm text-mainText">
+                      {ord.tableNumber} • {ord.orderNumber}
+                    </span>
+                    <Badge variant="burgundy" size="sm">
+                      {formatPaise(ord.totalPaise)}
+                    </Badge>
+                    <Badge variant="outline" size="sm">
+                      {ord.status.replace(/_/g, " ").toUpperCase()}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-mainText-muted">
+                    {ord.items.map((i) => `${i.quantity}x ${i.name}`).join(", ")}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant={ord.status === "accepted" || ord.status === "new" ? "primary" : "outline"}
+                    onClick={() => {
+                      transitionOrderStage(ord.id, "accepted");
+                      showToast(`${ord.orderNumber}: Payment Confirmed`, "info");
+                    }}
+                  >
+                    1. Payment Confirmed
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={ord.status === "preparing" ? "primary" : "outline"}
+                    onClick={() => {
+                      transitionOrderStage(ord.id, "preparing");
+                      showToast(`${ord.orderNumber}: Chef Preparing`, "info");
+                    }}
+                  >
+                    2. Chef Preparing
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={ord.status === "ready" ? "primary" : "outline"}
+                    onClick={() => {
+                      transitionOrderStage(ord.id, "ready");
+                      showToast(`${ord.orderNumber}: Ready to Serve!`, "success");
+                    }}
+                  >
+                    3. Ready to Serve
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
       {/* THREE-CARD AUTOPILOT */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         {/* CARD 1: BUSINESS TODAY */}
-        <Card padding="md" className="border-2 border-tpBorder flex flex-col justify-between space-y-5">
+        <Card
+          padding="md"
+          className="rounded-2xl tp-luxury-card border-2 border-tpBorder flex flex-col justify-between space-y-5"
+        >
           <div className="space-y-4">
             <div className="flex items-center justify-between border-b border-tpBorder pb-3">
               <div className="flex items-center gap-2">
@@ -78,23 +240,23 @@ export default function OwnerOverviewPage() {
             </div>
 
             <div className="grid grid-cols-2 gap-3 pt-2">
-              <div className="p-3 rounded-tp bg-canvas-subtle border border-tpBorder">
+              <div className="p-3 rounded-xl bg-canvas-subtle border border-tpBorder">
                 <span className="text-[11px] text-mainText-muted block">Total Orders</span>
                 <span className="font-mono font-bold text-base text-mainText">{orderCount}</span>
               </div>
-              <div className="p-3 rounded-tp bg-canvas-subtle border border-tpBorder">
+              <div className="p-3 rounded-xl bg-canvas-subtle border border-tpBorder">
                 <span className="text-[11px] text-mainText-muted block">Average Bill</span>
                 <span className="font-mono font-bold text-base text-mainText">
                   {formatPaise(avgBillPaise)}
                 </span>
               </div>
-              <div className="p-3 rounded-tp bg-canvas-subtle border border-tpBorder">
+              <div className="p-3 rounded-xl bg-canvas-subtle border border-tpBorder">
                 <span className="text-[11px] text-mainText-muted block">Active Tables</span>
                 <span className="font-mono font-bold text-base text-mainText">
                   {occupiedTables} / {tables.length}
                 </span>
               </div>
-              <div className="p-3 rounded-tp bg-canvas-subtle border border-tpBorder">
+              <div className="p-3 rounded-xl bg-canvas-subtle border border-tpBorder">
                 <span className="text-[11px] text-mainText-muted block">Refunds Today</span>
                 <span className="font-mono font-bold text-base text-mainText">
                   {formatPaise(refundsPaise)}
@@ -105,14 +267,20 @@ export default function OwnerOverviewPage() {
 
           <div className="pt-3 border-t border-tpBorder flex items-center justify-between text-xs">
             <span className="text-mainText-muted">Updated moments ago</span>
-            <Link href="/app/orders" className="font-bold text-burgundy hover:underline inline-flex items-center gap-1">
+            <Link
+              href="/app/orders"
+              className="font-bold text-burgundy hover:underline inline-flex items-center gap-1"
+            >
               View Live Orders <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
         </Card>
 
         {/* CARD 2: PROFIT & STOCK */}
-        <Card padding="md" className="border-2 border-tpBorder flex flex-col justify-between space-y-5">
+        <Card
+          padding="md"
+          className="rounded-2xl tp-luxury-card border-2 border-tpBorder flex flex-col justify-between space-y-5"
+        >
           <div className="space-y-4">
             <div className="flex items-center justify-between border-b border-tpBorder pb-3">
               <div className="flex items-center gap-2">
@@ -137,15 +305,15 @@ export default function OwnerOverviewPage() {
             </div>
 
             <div className="space-y-2.5 text-xs">
-              <div className="flex items-center justify-between p-2.5 rounded bg-amber-50 border border-amber-200">
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-amber-50 border border-amber-200">
                 <span className="font-medium text-amber-950">Low Stock Ingredients</span>
                 <span className="font-bold text-amber-900">{lowStockCount} items below par</span>
               </div>
-              <div className="flex items-center justify-between p-2.5 rounded bg-roseSurface/60 border border-burgundy/20">
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-roseSurface/60 border border-burgundy/20">
                 <span className="font-medium text-burgundy">Expiry Reviews (&lt; 6 hrs)</span>
                 <span className="font-bold text-burgundy">{expiryReviews} batch pending</span>
               </div>
-              <div className="flex items-center justify-between p-2.5 rounded bg-canvas-subtle border border-tpBorder">
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-canvas-subtle border border-tpBorder">
                 <span className="text-mainText-muted">Unconfirmed Ingredient Costs</span>
                 <span className="font-bold text-mainText">{unconfirmedCosts} ingredient</span>
               </div>
@@ -154,14 +322,20 @@ export default function OwnerOverviewPage() {
 
           <div className="pt-3 border-t border-tpBorder flex items-center justify-between text-xs">
             <span className="text-mainText-muted">Data freshness: 2h ago</span>
-            <Link href="/app/costs" className="font-bold text-burgundy hover:underline inline-flex items-center gap-1">
+            <Link
+              href="/app/costs"
+              className="font-bold text-burgundy hover:underline inline-flex items-center gap-1"
+            >
               Review Costs &amp; Margins <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
         </Card>
 
         {/* CARD 3: ACTION CENTER */}
-        <Card padding="md" className="border-2 border-tpBorder flex flex-col justify-between space-y-5">
+        <Card
+          padding="md"
+          className="rounded-2xl tp-luxury-card border-2 border-tpBorder flex flex-col justify-between space-y-5"
+        >
           <div className="space-y-4">
             <div className="flex items-center justify-between border-b border-tpBorder pb-3">
               <div className="flex items-center gap-2">
@@ -181,7 +355,7 @@ export default function OwnerOverviewPage() {
 
             <div className="space-y-3 max-h-[360px] overflow-y-auto pr-1">
               {pendingActions.length === 0 ? (
-                <div className="p-6 text-center rounded-tp bg-canvas-subtle border border-tpBorder text-xs text-mainText-muted">
+                <div className="p-6 text-center rounded-xl bg-canvas-subtle border border-tpBorder text-xs text-mainText-muted">
                   <CheckCircle2 className="w-6 h-6 text-emerald-700 mx-auto mb-2" />
                   All action center items reviewed.
                 </div>
@@ -189,7 +363,7 @@ export default function OwnerOverviewPage() {
                 pendingActions.map((act) => (
                   <div
                     key={act.id}
-                    className="p-3.5 rounded-tp border border-tpBorder bg-canvas-subtle space-y-2"
+                    className="p-3.5 rounded-xl border border-tpBorder bg-canvas-subtle space-y-2"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <span className="text-xs font-bold text-mainText">{act.title}</span>
@@ -250,7 +424,7 @@ export default function OwnerOverviewPage() {
       </div>
 
       {/* RECENT AUDIT TRAIL */}
-      <Card padding="md" className="space-y-4">
+      <Card padding="md" className="rounded-2xl space-y-4">
         <div className="flex items-center justify-between border-b border-tpBorder pb-3">
           <div className="flex items-center gap-2">
             <History className="w-4 h-4 text-burgundy" />

@@ -103,20 +103,20 @@ export const brandConfig: BrandConfig = {
     starter: {
       name: "Starter",
       description: "Essential QR dining & kitchen order ticket flow for single-outlet restaurants.",
-      monthlyPaise: 299900, // ₹2,999/mo
-      yearlyPaisePerMonth: 239900, // ₹2,399/mo billed annually
+      monthlyPaise: 999, // ₹699/mo
+      yearlyPaisePerMonth: 55900, // ₹559/mo billed annually
     },
     growth: {
-      name: "Growth",
+      name: "Pro Growth",
       description: "Full guest QR ordering, KDS, inventory tracking & recipe costing for high-volume venues.",
-      monthlyPaise: 699900, // ₹6,999/mo
-      yearlyPaisePerMonth: 559900, // ₹5,599/mo billed annually
+      monthlyPaise: 3999, // ₹3,999/mo
+      yearlyPaisePerMonth: 5999, // ₹3,199/mo billed annually
     },
     autopilotPro: {
-      name: "Autopilot Pro",
+      name: "Enterprise",
       description: "Multi-branch, invoice OCR, predictive sourcing, Margin Guard & AI dining.",
-      monthlyPaise: 1499900, // ₹14,999/mo
-      yearlyPaisePerMonth: 1199900, // ₹11,999/mo billed annually
+      monthlyPaise: 7999, // ₹7,499/mo
+      yearlyPaisePerMonth: 9999, // ₹5,999/mo billed annually
     },
   },
   trial: {

@@ -10,12 +10,13 @@ const config: Config = {
     extend: {
       colors: {
         canvas: {
-          DEFAULT: "#F8F4EC",
-          subtle: "#F2EDE3",
+          DEFAULT: "#FAF7F2",
+          subtle: "#F3EDE3",
           card: "#FFFFFF",
         },
         burgundy: {
           DEFAULT: "#790D1B",
+          deep: "#4D0516",
           hover: "#590813",
           light: "#A31627",
           dark: "#3F050D",

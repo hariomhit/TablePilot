@@ -5,8 +5,9 @@
 @tailwind utilities;
 
 :root {
-  --canvas: #F8F4EC;
+  --canvas: #FAF7F2;
   --burgundy: #790D1B;
+  --burgundy-deep: #4D0516;
   --burgundy-hover: #590813;
   --dark-surface: #19090C;
   --main-text: #211A19;
@@ -15,6 +16,14 @@
   --rose-surface: #F3E8E7;
   --border: #E8DED5;
   --white: #FFFFFF;
+}
+
+.tp-luxury-card {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(232, 222, 213, 0.9);
+  border-radius: 1rem;
+  box-shadow: 0 8px 24px -6px rgba(77, 5, 22, 0.06), 0 2px 6px -1px rgba(33, 26, 25, 0.04);
 }
 
 body {

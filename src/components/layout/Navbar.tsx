@@ -3,6 +3,8 @@
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { Wordmark } from "@/components/brand/Wordmark";
+import { ProfileMenu } from "@/components/auth/ProfileMenu";
+import { useAuth } from "@/lib/auth/AuthContext";
 import {
   ChevronDown,
   Menu,
@@ -24,6 +26,7 @@ import {
 import { brandConfig } from "@/config/brand";
 
 export const Navbar: React.FC = () => {
+  const { session } = useAuth();
   const [isScrolled, setIsScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
@@ -285,19 +288,33 @@ export const Navbar: React.FC = () => {
 
         {/* Right CTA Actions */}
         <div className="hidden sm:flex items-center gap-3">
-          <Link
-            href="/login"
-            className="inline-flex items-center justify-center h-11 px-5 text-[15px] font-medium text-burgundy bg-transparent border border-burgundy hover:bg-roseSurface/60 rounded-tp transition-all"
-          >
-            Sign In
-          </Link>
-          <Link
-            href="/signup"
-            className="inline-flex items-center justify-center gap-2 h-11 px-6 text-[15px] font-medium text-white bg-burgundy hover:bg-burgundy-hover shadow-fine border border-burgundy-dark rounded-tp transition-all"
-          >
-            <span>Start Free Trial</span>
-            <ArrowRight className="w-4 h-4" />
-          </Link>
+          {session && !session.isDemo ? (
+            <>
+              <Link
+                href="/app"
+                className="inline-flex items-center justify-center h-10 px-4 text-sm font-semibold text-white bg-burgundy hover:bg-burgundy-hover rounded-tp transition-all"
+              >
+                Dashboard
+              </Link>
+              <ProfileMenu />
+            </>
+          ) : (
+            <>
+              <Link
+                href="/login"
+                className="inline-flex items-center justify-center h-11 px-5 text-[15px] font-medium text-burgundy bg-transparent border border-burgundy hover:bg-roseSurface/60 rounded-tp transition-all"
+              >
+                Sign In
+              </Link>
+              <Link
+                href="/signup"
+                className="inline-flex items-center justify-center gap-2 h-11 px-6 text-[15px] font-medium text-white bg-burgundy hover:bg-burgundy-hover shadow-fine border border-burgundy-dark rounded-tp transition-all"
+              >
+                <span>Start Free Trial</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+            </>
+          )}
         </div>
 
         {/* Mobile Hamburger Button */}

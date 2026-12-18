@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState } from "react";
+import React, { createContext, useContext, useEffect, useRef, useState } from "react";
 import {
   ActionCenterItem,
   AuditLogEntry,
@@ -25,6 +25,8 @@ import {
   Recipe,
   Restaurant,
   Supplier,
+  TableServiceAlert,
+  TableServiceAlertType,
 } from "@/types";
 import {
   DEMO_ACTION_CENTER,
@@ -48,7 +50,10 @@ import {
   DEMO_TABLES,
 } from "./initialData";
 import { calculateOrderQuote } from "@/lib/engines/quoteEngine";
-import { canAwardQualifyingVisitStamp, redeemRewardSingleUse } from "@/lib/engines/loyaltyEngine";
+import {
+  canAwardQualifyingVisitStamp,
+  redeemRewardSingleUse,
+} from "@/lib/engines/loyaltyEngine";
 
 export interface CartItem {
   id: string;
@@ -58,6 +63,19 @@ export interface CartItem {
   quantity: number;
   modifiers: { name: string; pricePaise: number }[];
   notes?: string;
+}
+
+const SYNC_CHANNEL_NAME = "tablepilot_live_sync_v1";
+const SYNC_STORAGE_KEY = "tablepilot_sync_snapshot_v1";
+
+interface SyncPayload {
+  senderId: string;
+  orders?: Order[];
+  kdsTickets?: KitchenTicket[];
+  tableAlerts?: TableServiceAlert[];
+  tableCarts?: Record<string, CartItem[]>;
+  restaurant?: Restaurant;
+  loyaltyAccount?: LoyaltyAccount;
 }
 
 interface WorkspaceContextValue {
@@ -82,15 +100,19 @@ interface WorkspaceContextValue {
   loyaltyAccount: LoyaltyAccount;
   dishPasses: DishPass[];
   auditLogs: AuditLogEntry[];
+  tableAlerts: TableServiceAlert[];
 
-  // Guest Cart & Table Session
+  // Guest Cart & Table Session (Synced per table)
   activeTableToken: string;
   setActiveTableToken: (token: string) => void;
   cart: CartItem[];
   addToCart: (item: CartItem) => void;
+  addCustomCartItem: (name: string, notes?: string, pricePaise?: number) => void;
   updateCartQuantity: (cartItemId: string, delta: number) => void;
   clearCart: () => void;
   currentQuote: OrderQuote | null;
+  scratchDiscountPaise: number;
+  setScratchDiscountPaise: (paise: number) => void;
   generateCartQuote: (discountPaise?: number) => OrderQuote;
 
   // Operational Actions
@@ -99,8 +121,18 @@ interface WorkspaceContextValue {
     whatsappOptIn?: boolean;
     guestPhone?: string;
     discountPaise?: number;
+    paymentMethodLabel?: string;
   }) => Order;
   transitionKdsTicket: (ticketId: string, status: OrderTicketStatus) => void;
+  transitionOrderStage: (orderId: string, status: OrderTicketStatus) => void;
+  sendTableServiceAlert: (
+    tableToken: string,
+    type: TableServiceAlertType,
+    customMessage?: string,
+    amountPaise?: number
+  ) => TableServiceAlert;
+  acknowledgeTableAlert: (alertId: string) => void;
+  grantNextVisitCashback: (amountPaise: number, orderNumber: string) => void;
   toggleTableToken: (tableId: string) => void;
   regenerateTableToken: (tableId: string) => void;
   addTable: (table: Omit<DiningTable, "id" | "token" | "isTokenActive">) => void;
@@ -118,7 +150,12 @@ interface WorkspaceContextValue {
   redeemLoyaltyReward: (rewardId: string) => { success: boolean; message: string };
   scratchLoyaltyCard: () => { success: boolean; rewardTitle?: string };
   updateRestaurantSettings: (patch: Partial<Restaurant>) => void;
-  recordAudit: (action: string, resourceType: string, resourceId: string, details: Record<string, unknown>) => void;
+  recordAudit: (
+    action: string,
+    resourceType: string,
+    resourceId: string,
+    details: Record<string, unknown>
+  ) => void;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
@@ -126,6 +163,11 @@ const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
+  const tabIdRef = useRef<string>(
+    `tab_${Math.random().toString(36).slice(2, 9)}`
+  );
+  const channelRef = useRef<BroadcastChannel | null>(null);
+
   const [organization] = useState<Organization>(DEMO_ORG);
   const [restaurant, setRestaurant] = useState<Restaurant>(DEMO_RESTAURANT);
   const [branches] = useState<Branch[]>(DEMO_BRANCHES);
@@ -138,18 +180,79 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const [suppliers] = useState<Supplier[]>(DEMO_SUPPLIERS);
   const [invoices, setInvoices] = useState<InvoiceRecord[]>(DEMO_INVOICES);
   const [batches] = useState<InventoryBatch[]>(DEMO_BATCHES);
-  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(DEMO_PURCHASE_ORDERS);
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(
+    DEMO_PURCHASE_ORDERS
+  );
   const [orders, setOrders] = useState<Order[]>(DEMO_ORDERS);
   const [kdsTickets, setKdsTickets] = useState<KitchenTicket[]>(DEMO_KDS_TICKETS);
   const [staff] = useState<OrganizationMembership[]>(DEMO_STAFF);
-  const [actionCenter, setActionCenter] = useState<ActionCenterItem[]>(DEMO_ACTION_CENTER);
-  const [loyaltyAccount, setLoyaltyAccount] = useState<LoyaltyAccount>(DEMO_LOYALTY_ACCOUNT);
+  const [actionCenter, setActionCenter] = useState<ActionCenterItem[]>(
+    DEMO_ACTION_CENTER
+  );
+  const [loyaltyAccount, setLoyaltyAccount] =
+    useState<LoyaltyAccount>(DEMO_LOYALTY_ACCOUNT);
   const [dishPasses] = useState<DishPass[]>(DEMO_DISH_PASSES);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(DEMO_AUDIT_LOGS);
+  const [tableAlerts, setTableAlerts] = useState<TableServiceAlert[]>([]);
 
   const [activeTableToken, setActiveTableToken] = useState<string>("demo-table-04");
-  const [cart, setCart] = useState<CartItem[]>([]);
+  const [tableCarts, setTableCarts] = useState<Record<string, CartItem[]>>({});
   const [currentQuote, setCurrentQuote] = useState<OrderQuote | null>(null);
+  const [scratchDiscountPaise, setScratchDiscountPaise] = useState<number>(0);
+
+  const cart = tableCarts[activeTableToken] || [];
+
+  // Hydrate shared multi-tab state on mount & subscribe to BroadcastChannel
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(SYNC_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as SyncPayload;
+        if (parsed.orders) setOrders(parsed.orders);
+        if (parsed.kdsTickets) setKdsTickets(parsed.kdsTickets);
+        if (parsed.tableAlerts) setTableAlerts(parsed.tableAlerts);
+        if (parsed.tableCarts) setTableCarts(parsed.tableCarts);
+        if (parsed.restaurant) setRestaurant(parsed.restaurant);
+        if (parsed.loyaltyAccount) setLoyaltyAccount(parsed.loyaltyAccount);
+      }
+    } catch {
+      // ignore localStorage hydration error
+    }
+
+    if (typeof BroadcastChannel !== "undefined") {
+      const ch = new BroadcastChannel(SYNC_CHANNEL_NAME);
+      channelRef.current = ch;
+      ch.onmessage = (event: MessageEvent<SyncPayload>) => {
+        const data = event.data;
+        if (!data || data.senderId === tabIdRef.current) return;
+        if (data.orders) setOrders(data.orders);
+        if (data.kdsTickets) setKdsTickets(data.kdsTickets);
+        if (data.tableAlerts) setTableAlerts(data.tableAlerts);
+        if (data.tableCarts) setTableCarts(data.tableCarts);
+        if (data.restaurant) setRestaurant(data.restaurant);
+        if (data.loyaltyAccount) setLoyaltyAccount(data.loyaltyAccount);
+      };
+      return () => ch.close();
+    }
+  }, []);
+
+  const broadcastSync = (patch: Omit<SyncPayload, "senderId">) => {
+    const fullPayload: SyncPayload = {
+      senderId: tabIdRef.current,
+      ...patch,
+    };
+    try {
+      const existingRaw = window.localStorage.getItem(SYNC_STORAGE_KEY);
+      const existing = existingRaw ? JSON.parse(existingRaw) : {};
+      window.localStorage.setItem(
+        SYNC_STORAGE_KEY,
+        JSON.stringify({ ...existing, ...patch })
+      );
+    } catch {
+      // ignore quota error
+    }
+    channelRef.current?.postMessage(fullPayload);
+  };
 
   const recordAudit = (
     action: string,
@@ -173,8 +276,19 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     ]);
   };
 
+  const setCartForActiveTable = (updater: (prev: CartItem[]) => CartItem[]) => {
+    setTableCarts((prevMap) => {
+      const prevList = prevMap[activeTableToken] || [];
+      const nextList = updater(prevList);
+      const nextMap = { ...prevMap, [activeTableToken]: nextList };
+      broadcastSync({ tableCarts: nextMap });
+      return nextMap;
+    });
+    setCurrentQuote(null);
+  };
+
   const addToCart = (item: CartItem) => {
-    setCart((prev) => {
+    setCartForActiveTable((prev) => {
       const existing = prev.find(
         (c) =>
           c.menuItem.id === item.menuItem.id &&
@@ -189,26 +303,58 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       return [...prev, item];
     });
-    setCurrentQuote(null);
+  };
+
+  const addCustomCartItem = (
+    name: string,
+    notes?: string,
+    pricePaise: number = 25000
+  ) => {
+    const customItem: MenuItem = {
+      id: `custom_${Date.now()}`,
+      restaurantId: restaurant.id,
+      categoryId: categories[0]?.id || "cat_mains",
+      name: `Custom Request: ${name}`,
+      description: "Guest off-menu custom request subject to kitchen confirmation.",
+      pricePaise,
+      assetSource: "original",
+      station: "hot_line",
+      prepMinutes: 18,
+      dietaryTags: ["veg"],
+      allergens: [],
+      allergenReviewed: true,
+      variants: [],
+      modifierGroups: [],
+      isAvailable: true,
+      isPublished: true,
+    };
+
+    addToCart({
+      id: `ci_custom_${Date.now()}`,
+      menuItem: customItem,
+      unitPricePaise: pricePaise,
+      quantity: 1,
+      modifiers: [],
+      notes: notes || "Off-menu custom guest request",
+    });
   };
 
   const updateCartQuantity = (cartItemId: string, delta: number) => {
-    setCart((prev) =>
+    setCartForActiveTable((prev) =>
       prev
         .map((c) =>
           c.id === cartItemId ? { ...c, quantity: c.quantity + delta } : c
         )
         .filter((c) => c.quantity > 0)
     );
-    setCurrentQuote(null);
   };
 
   const clearCart = () => {
-    setCart([]);
-    setCurrentQuote(null);
+    setCartForActiveTable(() => []);
+    setScratchDiscountPaise(0);
   };
 
-  const generateCartQuote = (discountPaise: number = 0): OrderQuote => {
+  const generateCartQuote = (discountPaise: number = scratchDiscountPaise): OrderQuote => {
     const items: OrderTicketItem[] = cart.map((c) => ({
       id: c.id,
       menuItemId: c.menuItem.id,
@@ -235,17 +381,86 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     return quote;
   };
 
+  const sendTableServiceAlert = (
+    tableToken: string,
+    type: TableServiceAlertType,
+    customMessage?: string,
+    amountPaise?: number
+  ): TableServiceAlert => {
+    const matchedTable =
+      tables.find((t) => t.token === tableToken) || tables[1];
+    const defaultMessages: Record<TableServiceAlertType, string> = {
+      need_water: `${matchedTable.tableNumber} requested drinking water`,
+      extra_cutlery: `${matchedTable.tableNumber} requested extra cutlery`,
+      call_server: `${matchedTable.tableNumber} called for a server`,
+      high_five_chef: `${matchedTable.tableNumber} sent a High-Five to the Chef!`,
+      payment_done: `${matchedTable.tableNumber} Paid ${
+        amountPaise ? `₹${Math.round(amountPaise / 100)}` : ""
+      }`,
+    };
+
+    const alert: TableServiceAlert = {
+      id: `al_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      tableNumber: matchedTable.tableNumber,
+      tableToken: matchedTable.token,
+      type,
+      message: customMessage || defaultMessages[type],
+      amountPaise,
+      timestamp: Date.now(),
+      acknowledged: false,
+    };
+
+    setTableAlerts((prev) => {
+      const next = [alert, ...prev];
+      broadcastSync({ tableAlerts: next });
+      return next;
+    });
+
+    return alert;
+  };
+
+  const acknowledgeTableAlert = (alertId: string) => {
+    setTableAlerts((prev) => {
+      const next = prev.map((a) =>
+        a.id === alertId ? { ...a, acknowledged: true } : a
+      );
+      broadcastSync({ tableAlerts: next });
+      return next;
+    });
+  };
+
+  const grantNextVisitCashback = (amountPaise: number, orderNumber: string) => {
+    const now = Date.now();
+    const reward = {
+      id: `rw_cb_${now}`,
+      title: `Next-Visit Cashback (From ${orderNumber})`,
+      code: `TP-CB-${Math.floor(1000 + Math.random() * 9000)}`,
+      discountPaise: amountPaise,
+      redeemed: false,
+      expiresAt: now + 30 * 24 * 60 * 60 * 1000,
+    };
+    setLoyaltyAccount((prev) => {
+      const next: LoyaltyAccount = {
+        ...prev,
+        availableRewards: [reward, ...prev.availableRewards],
+      };
+      broadcastSync({ loyaltyAccount: next });
+      return next;
+    });
+  };
+
   const placeGuestOrder = (params: {
     idempotencyKey: string;
     whatsappOptIn?: boolean;
     guestPhone?: string;
     discountPaise?: number;
+    paymentMethodLabel?: string;
   }): Order => {
-    // Idempotency guard
     const duplicate = orders.find((o) => o.idempotencyKey === params.idempotencyKey);
     if (duplicate) return duplicate;
 
-    const quote = currentQuote || generateCartQuote(params.discountPaise || 0);
+    const appliedDiscount = params.discountPaise ?? scratchDiscountPaise;
+    const quote = currentQuote || generateCartQuote(appliedDiscount);
     const matchedTable =
       tables.find((t) => t.token === activeTableToken) || tables[1];
     const now = Date.now();
@@ -269,7 +484,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       gstPaise: quote.gstPaise,
       serviceChargePaise: quote.serviceChargePaise,
       totalPaise: quote.totalPaise,
-      status: "new",
+      status: "accepted", // Stage 1: Payment Confirmed
       paymentStatus: "demo_settled",
       whatsappOptIn: params.whatsappOptIn,
       guestPhone: params.guestPhone,
@@ -277,7 +492,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       updatedAt: now,
     };
 
-    // Split into station KDS tickets
     const byStation = new Map<KitchenStation, OrderTicketItem[]>();
     for (const item of quote.items) {
       const list = byStation.get(item.station) || [];
@@ -294,7 +508,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         tableToken: matchedTable.token,
         branchId: matchedTable.branchId,
         station,
-        status: "new",
+        status: "accepted",
         items,
         priority: "normal",
         createdAt: now,
@@ -302,8 +516,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       })
     );
 
-    setOrders((prev) => [newOrder, ...prev]);
-    setKdsTickets((prev) => [...newTickets, ...prev]);
+    const nextOrders = [newOrder, ...orders];
+    const nextTickets = [...newTickets, ...kdsTickets];
+    setOrders(nextOrders);
+    setKdsTickets(nextTickets);
+
     setTables((prev) =>
       prev.map((t) =>
         t.id === matchedTable.id
@@ -312,38 +529,66 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       )
     );
 
-    // Award stamp if eligible
+    // Send real-time Owner Dashboard payment notification
+    const alert: TableServiceAlert = {
+      id: `al_pay_${now}`,
+      tableNumber: matchedTable.tableNumber,
+      tableToken: matchedTable.token,
+      type: "payment_done",
+      message: `${matchedTable.tableNumber} Paid ₹${Math.round(
+        newOrder.totalPaise / 100
+      )} (${params.paymentMethodLabel || "UPI QR"})`,
+      amountPaise: newOrder.totalPaise,
+      timestamp: now,
+      acknowledged: false,
+    };
+    const nextAlerts = [alert, ...tableAlerts];
+    setTableAlerts(nextAlerts);
+
+    // Auto-save 5% Next-Visit Cashback (min ₹25) into Diner Wallet
+    const cashbackPaise = Math.max(2500, Math.round(newOrder.totalPaise * 0.05));
+    const cbReward = {
+      id: `rw_cb_${now}`,
+      title: `Next-Visit Cashback (${orderNum})`,
+      code: `TP-CB-${Math.floor(1000 + Math.random() * 9000)}`,
+      discountPaise: cashbackPaise,
+      redeemed: false,
+      expiresAt: now + 30 * 24 * 60 * 60 * 1000,
+    };
+
     const stampCheck = canAwardQualifyingVisitStamp(
       loyaltyAccount,
       newOrder.totalPaise
     );
-    if (stampCheck.eligible) {
-      setLoyaltyAccount((prev) => {
-        const nextStamps = (prev.stampsCount + 1) % 6;
-        const earnedReward = nextStamps === 5;
-        return {
-          ...prev,
-          stampsCount: nextStamps,
-          totalVisits: prev.totalVisits + 1,
-          lastQualifyingVisitAt: now,
-          availableRewards: earnedReward
-            ? [
-                {
-                  id: `rw_${now}`,
-                  title: "5-Visit Complimentary Chef Dessert",
-                  code: `TP-5V-${Math.floor(1000 + Math.random() * 9000)}`,
-                  discountPaise: 29000,
-                  redeemed: false,
-                  expiresAt: now + 30 * 24 * 60 * 60 * 1000,
-                },
-                ...prev.availableRewards,
-              ]
-            : prev.availableRewards,
-        };
-      });
-    }
+    const nextStamps = stampCheck.eligible
+      ? (loyaltyAccount.stampsCount + 1) % 6
+      : loyaltyAccount.stampsCount;
+    const nextLoyalty: LoyaltyAccount = {
+      ...loyaltyAccount,
+      stampsCount: nextStamps,
+      totalVisits: stampCheck.eligible
+        ? loyaltyAccount.totalVisits + 1
+        : loyaltyAccount.totalVisits,
+      lastQualifyingVisitAt: stampCheck.eligible
+        ? now
+        : loyaltyAccount.lastQualifyingVisitAt,
+      availableRewards: [cbReward, ...loyaltyAccount.availableRewards],
+    };
+    setLoyaltyAccount(nextLoyalty);
 
-    clearCart();
+    const nextCarts = { ...tableCarts, [activeTableToken]: [] };
+    setTableCarts(nextCarts);
+    setCurrentQuote(null);
+    setScratchDiscountPaise(0);
+
+    broadcastSync({
+      orders: nextOrders,
+      kdsTickets: nextTickets,
+      tableAlerts: nextAlerts,
+      loyaltyAccount: nextLoyalty,
+      tableCarts: nextCarts,
+    });
+
     recordAudit("GUEST_ORDER_PLACED", "order", orderId, {
       tableNumber: matchedTable.tableNumber,
       totalPaise: newOrder.totalPaise,
@@ -356,27 +601,40 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const transitionKdsTicket = (ticketId: string, status: OrderTicketStatus) => {
     const now = Date.now();
     let targetOrderId = "";
-    setKdsTickets((prev) =>
-      prev.map((t) => {
-        if (t.id === ticketId) {
-          targetOrderId = t.orderId;
-          return { ...t, status, updatedAt: now };
-        }
-        return t;
-      })
-    );
+    const nextTickets = kdsTickets.map((t) => {
+      if (t.id === ticketId) {
+        targetOrderId = t.orderId;
+        return { ...t, status, updatedAt: now };
+      }
+      return t;
+    });
+    setKdsTickets(nextTickets);
 
     if (targetOrderId) {
-      setOrders((prev) =>
-        prev.map((o) =>
-          o.id === targetOrderId ? { ...o, status, updatedAt: now } : o
-        )
+      const nextOrders = orders.map((o) =>
+        o.id === targetOrderId ? { ...o, status, updatedAt: now } : o
       );
+      setOrders(nextOrders);
+      broadcastSync({ orders: nextOrders, kdsTickets: nextTickets });
       recordAudit("KDS_STATUS_TRANSITION", "kdsTicket", ticketId, {
         status,
         orderId: targetOrderId,
       });
     }
+  };
+
+  const transitionOrderStage = (orderId: string, status: OrderTicketStatus) => {
+    const now = Date.now();
+    const nextOrders = orders.map((o) =>
+      o.id === orderId ? { ...o, status, updatedAt: now } : o
+    );
+    const nextTickets = kdsTickets.map((t) =>
+      t.orderId === orderId ? { ...t, status, updatedAt: now } : t
+    );
+    setOrders(nextOrders);
+    setKdsTickets(nextTickets);
+    broadcastSync({ orders: nextOrders, kdsTickets: nextTickets });
+    recordAudit("OWNER_ORDER_STAGE_TRANSITION", "order", orderId, { status });
   };
 
   const toggleTableToken = (tableId: string) => {
@@ -403,10 +661,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   ) => {
     const id = `tbl_${Date.now()}`;
     const token = `tp-${Math.random().toString(36).slice(2, 10)}`;
-    setTables((prev) => [
-      ...prev,
-      { ...table, id, token, isTokenActive: true },
-    ]);
+    setTables((prev) => [...prev, { ...table, id, token, isTokenActive: true }]);
     recordAudit("TABLE_CREATED", "table", id, { tableNumber: table.tableNumber });
   };
 
@@ -448,13 +703,17 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     setInvoices((prev) =>
       prev.map((inv) =>
         inv.id === invoiceId
-          ? { ...inv, status: "approved", reviewedAt: now, reviewedByUid: "demo_owner_01" }
+          ? {
+              ...inv,
+              status: "approved",
+              reviewedAt: now,
+              reviewedByUid: "demo_owner_01",
+            }
           : inv
       )
     );
 
     if (target) {
-      // Update matched ingredients' confirmed costs
       setIngredients((prev) =>
         prev.map((ing) => {
           const line = target.items.find((l) => l.matchedIngredientId === ing.id);
@@ -498,25 +757,30 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const settleOrderPayment = (orderId: string, methodLabel: string) => {
     const now = Date.now();
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId
-          ? { ...o, paymentStatus: "demo_settled", updatedAt: now }
-          : o
-      )
+    const nextOrders = orders.map((o) =>
+      o.id === orderId
+        ? { ...o, paymentStatus: "demo_settled" as const, updatedAt: now }
+        : o
     );
+    setOrders(nextOrders);
+    broadcastSync({ orders: nextOrders });
     recordAudit("CASHIER_PAYMENT_SETTLED", "order", orderId, { methodLabel });
   };
 
   const refundOrder = (orderId: string, reason: string) => {
     const now = Date.now();
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId
-          ? { ...o, paymentStatus: "refunded", status: "cancelled", updatedAt: now }
-          : o
-      )
+    const nextOrders = orders.map((o) =>
+      o.id === orderId
+        ? {
+            ...o,
+            paymentStatus: "refunded" as const,
+            status: "cancelled" as const,
+            updatedAt: now,
+          }
+        : o
     );
+    setOrders(nextOrders);
+    broadcastSync({ orders: nextOrders });
     recordAudit("AUTHORIZED_REFUND_ISSUED", "order", orderId, { reason });
   };
 
@@ -538,6 +802,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           : t
       )
     );
+    if (type === "assistance") {
+      sendTableServiceAlert(tableToken, "call_server");
+    }
   };
 
   const clearTableRequest = (tableId: string, type: "assistance" | "bill") => {
@@ -559,6 +826,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     const res = redeemRewardSingleUse(loyaltyAccount, rewardId);
     if (res.success) {
       setLoyaltyAccount(res.updatedAccount);
+      broadcastSync({ loyaltyAccount: res.updatedAccount });
       recordAudit("LOYALTY_REWARD_REDEEMED", "reward", rewardId, {});
     }
     return { success: res.success, message: res.message };
@@ -570,9 +838,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     }
     const now = Date.now();
     const rewardTitle = "₹100 Off Next Wood-Fired Plate";
-    setLoyaltyAccount((prev) => ({
-      ...prev,
-      scratchCardsAvailable: prev.scratchCardsAvailable - 1,
+    const nextLoyalty: LoyaltyAccount = {
+      ...loyaltyAccount,
+      scratchCardsAvailable: loyaltyAccount.scratchCardsAvailable - 1,
       availableRewards: [
         {
           id: `rw_scr_${now}`,
@@ -582,9 +850,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           redeemed: false,
           expiresAt: now + 14 * 24 * 60 * 60 * 1000,
         },
-        ...prev.availableRewards,
+        ...loyaltyAccount.availableRewards,
       ],
-    }));
+    };
+    setLoyaltyAccount(nextLoyalty);
+    broadcastSync({ loyaltyAccount: nextLoyalty });
     recordAudit("SCRATCH_CARD_REVEALED", "loyaltyAccount", loyaltyAccount.id, {
       rewardTitle,
     });
@@ -592,7 +862,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const updateRestaurantSettings = (patch: Partial<Restaurant>) => {
-    setRestaurant((prev) => ({ ...prev, ...patch, updatedAt: Date.now() }));
+    const next = { ...restaurant, ...patch, updatedAt: Date.now() };
+    setRestaurant(next);
+    broadcastSync({ restaurant: next });
     recordAudit("RESTAURANT_SETTINGS_UPDATED", "restaurant", restaurant.id, patch);
   };
 
@@ -620,16 +892,24 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         loyaltyAccount,
         dishPasses,
         auditLogs,
+        tableAlerts,
         activeTableToken,
         setActiveTableToken,
         cart,
         addToCart,
+        addCustomCartItem,
         updateCartQuantity,
         clearCart,
         currentQuote,
+        scratchDiscountPaise,
+        setScratchDiscountPaise,
         generateCartQuote,
         placeGuestOrder,
         transitionKdsTicket,
+        transitionOrderStage,
+        sendTableServiceAlert,
+        acknowledgeTableAlert,
+        grantNextVisitCashback,
         toggleTableToken,
         regenerateTableToken,
         addTable,
