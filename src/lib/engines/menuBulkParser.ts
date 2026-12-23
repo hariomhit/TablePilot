@@ -5,6 +5,7 @@
  */
 
 import { rupeesToPaise } from "@/lib/money/paise";
+import { resolveFoodPhotoUrl } from "@/lib/engines/searchSuggestions";
 import { DietaryTag, KitchenStation, MenuCategory, MenuItem } from "@/types";
 
 export interface ParsedBulkMenuItem {
@@ -16,6 +17,8 @@ export interface ParsedBulkMenuItem {
   station: KitchenStation;
   dietaryTags: DietaryTag[];
   prepMinutes: number;
+  imageUrl: string;
+  hasCustomImage?: boolean;
 }
 
 export const COURSE_ORDER_MAP: {
@@ -144,6 +147,7 @@ export function parseBulkMenuInput(
               station: course.station,
               dietaryTags: ["veg"],
               prepMinutes: course.prepMinutes,
+              imageUrl: resolveFoodPhotoUrl(name, course.categoryName),
             };
           });
       }
@@ -175,7 +179,7 @@ export function parseBulkMenuInput(
       continue;
     }
 
-    // CSV format: Category, Dish Name, Price[, Description]
+    // CSV format: Category, Dish Name, Price[, Description[, ImageURL]]
     if (line.includes(",")) {
       const cols = line.split(",").map((c) => c.replace(/^"|"$/g, "").trim());
       if (cols.length >= 3 && /\d/.test(cols[2])) {
@@ -183,6 +187,7 @@ export function parseBulkMenuInput(
         const name = cols[1];
         const priceNum = parseFloat(cols[2].replace(/[^\d.]/g, "")) || 220;
         const desc = cols[3] || "";
+        const customImg = cols[4] && /^https?:\/\//i.test(cols[4]) ? cols[4] : "";
         const course = inferCourse(catHint, name, existingCategories);
         results.push({
           name,
@@ -193,6 +198,8 @@ export function parseBulkMenuInput(
           station: course.station,
           dietaryTags: /jain/i.test(`${name} ${desc}`) ? ["veg", "jain"] : ["veg"],
           prepMinutes: course.prepMinutes,
+          imageUrl: customImg || resolveFoodPhotoUrl(name, course.categoryName),
+          hasCustomImage: Boolean(customImg),
         });
         continue;
       }
@@ -209,6 +216,7 @@ export function parseBulkMenuInput(
           station: course.station,
           dietaryTags: /jain/i.test(name) ? ["veg", "jain"] : ["veg"],
           prepMinutes: course.prepMinutes,
+          imageUrl: resolveFoodPhotoUrl(name, course.categoryName),
         });
         continue;
       }
@@ -241,6 +249,7 @@ export function parseBulkMenuInput(
       station: course.station,
       dietaryTags: /jain/i.test(dishName) ? ["veg", "jain"] : ["veg"],
       prepMinutes: course.prepMinutes,
+      imageUrl: resolveFoodPhotoUrl(dishName, course.categoryName),
     });
   }
 
@@ -258,7 +267,8 @@ export function toMenuItemsPayload(
     name: p.name,
     description: p.description,
     pricePaise: p.pricePaise,
-    assetSource: "original",
+    imageUrl: p.imageUrl || resolveFoodPhotoUrl(p.name, p.categoryName),
+    assetSource: p.hasCustomImage ? "original" : "licensed_stock",
     station: p.station,
     prepMinutes: p.prepMinutes,
     dietaryTags: p.dietaryTags,
@@ -271,6 +281,18 @@ export function toMenuItemsPayload(
     tags: [p.categoryName.toLowerCase()],
   }));
 }
+
+export const MIXED_UNSORTED_SAMPLE_MENU = `Hot Gulab Jamun (2 pcs) - 120
+Saffron Paneer Tikka - 290
+Butter Naan - 75
+Classic Cold Coffee - 160
+Paneer Butter Masala - 350
+Steamed Veg Momos - 180
+Dal Tadka Fry - 250
+Masala Chaas - 90
+Jeera Basmati Rice - 190
+Crispy Veg Spring Rolls - 220
+Sizzling Chocolate Brownie - 240`;
 
 export const FULL_RESTAURANT_MENU_TEMPLATE = `Starters: Crispy Veg Spring Rolls - 220
 Starters: Hara Bhara Kebab - 260

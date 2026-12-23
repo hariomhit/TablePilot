@@ -16,9 +16,12 @@ import { useWorkspace } from "@/services/demo/WorkspaceContext";
 import { formatPaise, rupeesToPaise } from "@/lib/money/paise";
 import {
   FULL_RESTAURANT_MENU_TEMPLATE,
+  MIXED_UNSORTED_SAMPLE_MENU,
   parseBulkMenuInput,
+  ParsedBulkMenuItem,
   toMenuItemsPayload,
 } from "@/lib/engines/menuBulkParser";
+import { resolveFoodPhotoUrl } from "@/lib/engines/searchSuggestions";
 import {
   CheckCircle2,
   FileSpreadsheet,
@@ -27,6 +30,7 @@ import {
   ShieldAlert,
   Sparkles,
   Upload,
+  Wand2,
 } from "lucide-react";
 import { KitchenStation } from "@/types";
 
@@ -57,18 +61,25 @@ export default function OwnerMenuStudioPage() {
   );
   const [newStation, setNewStation] = useState<KitchenStation>("tandoor");
   const [newDesc, setNewDesc] = useState("");
+  const [newImageUrl, setNewImageUrl] = useState("");
   const [publishNow, setPublishNow] = useState(true);
 
   // Custom Category Creator
   const [newCatName, setNewCatName] = useState("");
 
-  // Bulk Menu Upload (Paste, CSV/TXT/JSON file, or 1-Click Full Menu)
+  // Bulk Menu Upload (Paste, CSV/TXT/JSON file, or AI Auto-Sort Mixed Menu)
   const [bulkText, setBulkText] = useState("");
   const [bulkPublishNow, setBulkPublishNow] = useState(true);
+  const [aiSortedItems, setAiSortedItems] = useState<ParsedBulkMenuItem[] | null>(null);
+  const [aiClassifySource, setAiClassifySource] = useState<string | null>(null);
+  const [isAiSorting, setIsAiSorting] = useState(false);
 
   const parsedBulk = useMemo(
-    () => parseBulkMenuInput(bulkText, sortedCategories),
-    [bulkText, sortedCategories]
+    () =>
+      aiSortedItems !== null
+        ? aiSortedItems
+        : parseBulkMenuInput(bulkText, sortedCategories),
+    [aiSortedItems, bulkText, sortedCategories]
   );
 
   const unreviewedCount = menuItems.filter(
@@ -78,6 +89,11 @@ export default function OwnerMenuStudioPage() {
   const handleAddSingle = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim()) return;
+    const catName =
+      sortedCategories.find((c) => c.id === newCategory)?.name || "Main Course";
+    const resolvedPhoto =
+      newImageUrl.trim() || resolveFoodPhotoUrl(newName.trim(), catName);
+
     addMenuItem({
       restaurantId: restaurant.id,
       categoryId: newCategory,
@@ -86,7 +102,8 @@ export default function OwnerMenuStudioPage() {
         newDesc.trim() ||
         "Prepared fresh to order in our kitchen.",
       pricePaise: rupeesToPaise(parseFloat(newPriceRupees) || 250),
-      assetSource: "original",
+      imageUrl: resolvedPhoto,
+      assetSource: newImageUrl.trim() ? "original" : "licensed_stock",
       station: newStation,
       prepMinutes: newStation === "beverage" ? 4 : newStation === "dessert" ? 5 : 14,
       dietaryTags: ["veg"],
@@ -99,10 +116,11 @@ export default function OwnerMenuStudioPage() {
     });
     setNewName("");
     setNewDesc("");
+    setNewImageUrl("");
     showToast(
       publishNow
-        ? `"${newName.trim()}" added & published live with Add to Cart!`
-        : `"${newName.trim()}" saved as draft. Click Publish to make it live.`,
+        ? `"${newName.trim()}" added with dish photo & published live (Add to Cart active)!`
+        : `"${newName.trim()}" saved as draft with photo. Click Publish to make it live.`,
       publishNow ? "success" : "info"
     );
   };
@@ -116,6 +134,43 @@ export default function OwnerMenuStudioPage() {
     showToast(`Added course category "${created.name}".`, "success");
   };
 
+  const runAiSortAndPhotos = async (textOverride?: string) => {
+    const targetText = (textOverride ?? bulkText).trim();
+    if (!targetText) {
+      showToast("Paste or upload any menu list first.", "error");
+      return;
+    }
+    setIsAiSorting(true);
+    try {
+      const res = await fetch("/api/ai/classify-menu", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rawText: targetText,
+          categories: sortedCategories,
+        }),
+      });
+      const data = (await res.json()) as {
+        source?: string;
+        items?: ParsedBulkMenuItem[];
+      };
+      if (Array.isArray(data.items) && data.items.length > 0) {
+        setAiSortedItems(data.items);
+        setAiClassifySource(data.source || null);
+        showToast(
+          data.source === "gemini_live"
+            ? `Gemini AI sorted ${data.items.length} items into courses & added photos!`
+            : `Sorted ${data.items.length} items into Starters → Desserts & assigned dish photos!`,
+          "success"
+        );
+      }
+    } catch {
+      showToast("Used smart local course sorter & photo matcher.", "info");
+    } finally {
+      setIsAiSorting(false);
+    }
+  };
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -123,7 +178,9 @@ export default function OwnerMenuStudioPage() {
     reader.onload = () => {
       const content = String(reader.result || "");
       setBulkText(content);
-      showToast(`Loaded "${file.name}" — review parsed dishes below.`, "info");
+      setAiSortedItems(null);
+      setAiClassifySource(null);
+      void runAiSortAndPhotos(content);
     };
     reader.readAsText(file);
   };
@@ -136,8 +193,10 @@ export default function OwnerMenuStudioPage() {
     const payload = toMenuItemsPayload(parsedBulk, restaurant.id, bulkPublishNow);
     const created = addMenuItemsBulk(payload);
     setBulkText("");
+    setAiSortedItems(null);
+    setAiClassifySource(null);
     showToast(
-      `${created.length} menu items uploaded${
+      `${created.length} menu items uploaded with photos${
         bulkPublishNow ? " & live on Guest Menu (Add to Cart active)!" : " as drafts."
       }`,
       "success"
@@ -196,10 +255,27 @@ export default function OwnerMenuStudioPage() {
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => setBulkText(FULL_RESTAURANT_MENU_TEMPLATE)}
+              onClick={() => {
+                setAiSortedItems(null);
+                setAiClassifySource(null);
+                setBulkText(MIXED_UNSORTED_SAMPLE_MENU);
+              }}
+            >
+              Load Mixed Unsorted Sample
+            </Button>
+
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setAiSortedItems(null);
+                setAiClassifySource(null);
+                setBulkText(FULL_RESTAURANT_MENU_TEMPLATE);
+              }}
               leftIcon={<Sparkles className="w-3.5 h-3.5" />}
             >
-              Load Full Starters–Desserts Sample
+              Load Full Sample
             </Button>
 
             <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-tp text-xs font-semibold bg-roseSurface/70 text-burgundy hover:bg-roseSurface border border-burgundy/20 cursor-pointer">
@@ -216,19 +292,50 @@ export default function OwnerMenuStudioPage() {
         </div>
 
         <Textarea
-          label="Paste or Edit Menu Items (Format: Category: Dish Name - Price)"
+          label="Paste Any Mixed or Categorized Menu (AI will auto-split into Starters → Main Course → Breads → Beverages → Desserts & assign photos)"
           rows={5}
-          placeholder={`Starters: Chilli Paneer Dry - 280\nMain Course: Paneer Butter Masala - 350\nBreads & Rice: Butter Naan - 70\nBeverages: Masala Chaas - 90\nDesserts: Gulab Jamun - 120`}
+          placeholder={`Paste mixed items even without categories:\nGulab Jamun - 120\nPaneer Tikka - 290\nButter Naan - 75\nCold Coffee - 160\nPaneer Butter Masala - 350`}
           value={bulkText}
-          onChange={(e) => setBulkText(e.target.value)}
+          onChange={(e) => {
+            setBulkText(e.target.value);
+            setAiSortedItems(null);
+            setAiClassifySource(null);
+          }}
         />
+
+        {bulkText.trim().length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-mainText-muted">
+              Items missing photos automatically get matching dish photos.
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={isAiSorting}
+              onClick={() => void runAiSortAndPhotos()}
+              leftIcon={<Wand2 className="w-3.5 h-3.5" />}
+            >
+              {isAiSorting
+                ? "AI Sorting Courses & Adding Photos..."
+                : "✨ AI Auto-Sort Mixed Menu & Add Photos"}
+            </Button>
+          </div>
+        )}
 
         {parsedBulk.length > 0 && (
           <div className="p-4 rounded-xl bg-canvas-subtle border border-tpBorder space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold text-mainText uppercase tracking-wider">
-                Ready to Upload: {parsedBulk.length} Items Detected
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-mainText uppercase tracking-wider">
+                  Ready to Upload: {parsedBulk.length} Items
+                </span>
+                <Badge variant={aiClassifySource === "gemini_live" ? "success" : "burgundy"} size="sm">
+                  {aiClassifySource === "gemini_live"
+                    ? "Sorted by Gemini AI + Photos"
+                    : "Auto-Sorted by Course + Photos"}
+                </Badge>
+              </div>
               <Checkbox
                 label="Auto-publish all items (enable Add to Cart on Guest QR Menu immediately)"
                 checked={bulkPublishNow}
@@ -236,19 +343,26 @@ export default function OwnerMenuStudioPage() {
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-48 overflow-y-auto">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-60 overflow-y-auto">
               {parsedBulk.map((item, idx) => (
                 <div
                   key={`${item.name}-${idx}`}
-                  className="p-2.5 rounded-lg bg-white border border-tpBorder flex items-center justify-between gap-2 text-xs"
+                  className="p-2 rounded-lg bg-white border border-tpBorder flex items-center justify-between gap-2.5 text-xs"
                 >
-                  <div className="min-w-0">
-                    <span className="font-semibold text-mainText block truncate">
-                      {item.name}
-                    </span>
-                    <span className="text-[11px] text-burgundy font-medium">
-                      {item.categoryName}
-                    </span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <img
+                      src={item.imageUrl}
+                      alt={item.name}
+                      className="w-10 h-10 rounded-md object-cover border border-tpBorder flex-shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <span className="font-semibold text-mainText block truncate">
+                        {item.name}
+                      </span>
+                      <span className="text-[11px] text-burgundy font-medium block truncate">
+                        {item.categoryName}
+                      </span>
+                    </div>
                   </div>
                   <span className="font-mono font-bold text-mainText flex-shrink-0">
                     {formatPaise(item.pricePaise)}
@@ -305,7 +419,7 @@ export default function OwnerMenuStudioPage() {
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
               <div className="sm:col-span-2">
                 <Input
                   label="Short Description (Optional)"
@@ -314,6 +428,12 @@ export default function OwnerMenuStudioPage() {
                   onChange={(e) => setNewDesc(e.target.value)}
                 />
               </div>
+              <Input
+                label="Photo URL (Optional)"
+                placeholder="Blank = Auto dish photo"
+                value={newImageUrl}
+                onChange={(e) => setNewImageUrl(e.target.value)}
+              />
               <Select
                 label="Kitchen Station"
                 value={newStation}
