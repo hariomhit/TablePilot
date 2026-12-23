@@ -392,6 +392,54 @@ export async function saveOwnerMenuItem(
   );
 }
 
+export async function saveOwnerMenuItemsBulk(
+  uid: string,
+  orgId: string,
+  restaurant: Restaurant,
+  items: MenuItem[],
+  categories?: MenuCategory[]
+): Promise<void> {
+  const db = getClientFirestore();
+  if (!db) return;
+
+  await Promise.all(
+    items.map(async (item) => {
+      await setDoc(
+        doc(db, "organizations", orgId, "restaurants", restaurant.id, "menuItems", item.id),
+        stripUndefined(item),
+        { merge: true }
+      );
+      await setDoc(
+        doc(db, "publicRestaurants", restaurant.slug, "menuItems", item.id),
+        stripUndefined(item),
+        { merge: true }
+      );
+    })
+  );
+
+  if (categories && categories.length > 0) {
+    await Promise.all(
+      categories.map((cat) =>
+        setDoc(
+          doc(db, "organizations", orgId, "restaurants", restaurant.id, "categories", cat.id),
+          stripUndefined(cat),
+          { merge: true }
+        )
+      )
+    );
+    await setDoc(
+      doc(db, "publicRestaurants", restaurant.slug),
+      stripUndefined({
+        ownerUid: uid,
+        slug: restaurant.slug,
+        categories,
+        updatedAt: new Date().toISOString(),
+      }),
+      { merge: true }
+    );
+  }
+}
+
 export async function saveOwnerTable(
   uid: string,
   orgId: string,

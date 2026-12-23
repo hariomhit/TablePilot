@@ -21,6 +21,10 @@ import {
   recommendDishesForCraving,
 } from "@/lib/engines/cravingConcierge";
 import { parseVoiceOrderTranscript } from "@/lib/engines/voiceParser";
+import {
+  getGoogleStyleSearchSuggestions,
+  TRENDING_SEARCH_TERMS,
+} from "@/lib/engines/searchSuggestions";
 import { DietaryTag, MenuItem } from "@/types";
 import {
   AlertCircle,
@@ -58,6 +62,8 @@ export default function GuestMenuPage({
 
   const [viewMode, setViewMode] = useState("menu");
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [customNewPrice, setCustomNewPrice] = useState<number>(25000);
   const [selectedCat, setSelectedCat] = useState<string>("all");
   const [activeFilter, setActiveFilter] = useState<QuickFilterType | null>(null);
 
@@ -119,6 +125,9 @@ export default function GuestMenuPage({
   );
   const showCustomAddButton =
     searchQuery.trim().length >= 2 && !exactSearchMatch;
+
+  const sortedCategories = [...categories].sort((a, b) => a.sortOrder - b.sortOrder);
+  const googleSuggestions = getGoogleStyleSearchSuggestions(searchQuery, regularMenu);
 
   const voicePreview = parseVoiceOrderTranscript(voiceTranscript, regularMenu);
   const cravingRecs = recommendDishesForCraving(
@@ -200,16 +209,204 @@ export default function GuestMenuPage({
 
       {viewMode === "menu" && (
         <div className="space-y-5">
-          {/* Smart Search & Off-Menu Custom Item */}
+          {/* Google-Style Smart Search & Live Autocomplete */}
           <div className="space-y-3">
-            <Input
-              placeholder="Search dishes, ingredients, or request a custom item..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              leftElement={<Search className="w-4 h-4" />}
-            />
+            <div className="relative">
+              <div className="relative">
+                <Input
+                  placeholder="Search starters, paneer, cold coffee, or type any new item like Google..."
+                  value={searchQuery}
+                  onFocus={() => setSearchOpen(true)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setSearchOpen(true);
+                  }}
+                  leftElement={<Search className="w-4 h-4 text-burgundy" />}
+                  rightElement={
+                    searchQuery ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery("");
+                          setSearchOpen(false);
+                        }}
+                        className="text-xs font-semibold text-mainText-muted hover:text-burgundy px-1.5"
+                      >
+                        Clear
+                      </button>
+                    ) : null
+                  }
+                />
+              </div>
 
-            {showCustomAddButton && (
+              {/* Google-Style Live Autocomplete Dropdown */}
+              {searchOpen && (
+                <div className="mt-1.5 p-3 rounded-2xl bg-white border border-tpBorder shadow-elevated space-y-3 z-30 relative">
+                  <div className="flex items-center justify-between border-b border-tpBorder pb-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-mainText-muted flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-burgundy" />
+                      Smart Menu Search Suggestions
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSearchOpen(false)}
+                      className="text-[11px] font-semibold text-mainText-muted hover:text-burgundy"
+                    >
+                      Close
+                    </button>
+                  </div>
+
+                  {/* Trending quick chips when empty */}
+                  {!searchQuery.trim() && (
+                    <div className="space-y-1.5">
+                      <span className="text-[11px] text-mainText-muted block">
+                        Popular searches right now:
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {TRENDING_SEARCH_TERMS.map((term) => (
+                          <button
+                            key={term}
+                            type="button"
+                            onClick={() => setSearchQuery(term)}
+                            className="px-2.5 py-1 rounded-full bg-canvas-subtle hover:bg-roseSurface text-xs font-medium text-mainText border border-tpBorder transition-colors"
+                          >
+                            🔍 {term}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Matching Items already on Restaurant Menu */}
+                  {googleSuggestions.menuMatches.length > 0 && (
+                    <div className="space-y-1.5">
+                      <span className="text-[11px] font-semibold text-emerald-700 uppercase tracking-wider block">
+                        Available on Menu
+                      </span>
+                      {googleSuggestions.menuMatches.map((m) => (
+                        <div
+                          key={m.id}
+                          className="p-2 rounded-xl hover:bg-canvas-subtle flex items-center justify-between gap-2 transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <span className="text-sm font-semibold text-mainText block truncate">
+                              {m.name}
+                            </span>
+                            <span className="text-[11px] text-mainText-muted">
+                              {categories.find((c) => c.id === m.categoryId)?.name || "Menu"} •{" "}
+                              {formatPaise(m.pricePaise)}
+                            </span>
+                          </div>
+                          <Button
+                            size="sm"
+                            disabled={!m.isAvailable}
+                            onClick={() => {
+                              handleQuickAdd(m);
+                              setSearchOpen(false);
+                            }}
+                          >
+                            + Add
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* New Item Suggestions (Like Google Autocomplete) */}
+                  {googleSuggestions.newItemSuggestions.length > 0 && (
+                    <div className="space-y-1.5 pt-1 border-t border-tpBorder">
+                      <span className="text-[11px] font-semibold text-burgundy uppercase tracking-wider block">
+                        New Dishes You Can Request
+                      </span>
+                      {googleSuggestions.newItemSuggestions.map((cand) => (
+                        <div
+                          key={cand.name}
+                          className="p-2 rounded-xl bg-roseSurface/35 hover:bg-roseSurface/60 flex items-center justify-between gap-2 transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <span className="text-sm font-semibold text-mainText block truncate">
+                              ✨ {cand.name}
+                            </span>
+                            <span className="text-[11px] text-mainText-muted">
+                              {cand.categoryLabel} (New Request) • {formatPaise(cand.pricePaise)}
+                            </span>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              addCustomCartItem(
+                                cand.name,
+                                `Requested via Smart Search (${cand.categoryLabel})`,
+                                cand.pricePaise,
+                                cand.station
+                              );
+                              setSearchQuery("");
+                              setSearchOpen(false);
+                              showToast(
+                                `Added "${cand.name}" to your table cart!`,
+                                "success"
+                              );
+                            }}
+                          >
+                            + Add to Cart
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Exact Typed Custom Request Row */}
+                  {showCustomAddButton && (
+                    <div className="p-3 rounded-xl bg-roseSurface/70 border border-burgundy/25 flex flex-wrap items-center justify-between gap-3">
+                      <div className="text-xs space-y-1">
+                        <span className="font-bold text-burgundy block">
+                          🔍 Add &ldquo;{searchQuery.trim()}&rdquo; as a new custom item
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] text-mainText-muted">Est. Price:</span>
+                          {[15000, 25000, 35000].map((p) => (
+                            <button
+                              key={p}
+                              type="button"
+                              onClick={() => setCustomNewPrice(p)}
+                              className={`px-2 py-0.5 rounded text-[11px] font-mono font-semibold border ${
+                                customNewPrice === p
+                                  ? "bg-burgundy-deep text-white border-burgundy-deep"
+                                  : "bg-white text-mainText border-tpBorder"
+                              }`}
+                            >
+                              {formatPaise(p)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          const reqName = searchQuery.trim();
+                          addCustomCartItem(
+                            reqName,
+                            "Custom item added from Google-style Smart Search",
+                            customNewPrice
+                          );
+                          setSearchQuery("");
+                          setSearchOpen(false);
+                          showToast(
+                            `Added "${reqName}" to table cart!`,
+                            "success"
+                          );
+                        }}
+                      >
+                        + Add &lsquo;{searchQuery.trim()}&rsquo; to Cart
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {showCustomAddButton && !searchOpen && (
               <div className="p-3.5 rounded-2xl bg-roseSurface/70 border border-burgundy/25 flex flex-wrap items-center justify-between gap-3 shadow-fine">
                 <div className="text-xs">
                   <span className="font-bold text-burgundy block">
@@ -223,7 +420,7 @@ export default function GuestMenuPage({
                   size="sm"
                   onClick={() => {
                     const reqName = searchQuery.trim();
-                    addCustomCartItem(reqName);
+                    addCustomCartItem(reqName, undefined, customNewPrice);
                     setSearchQuery("");
                     showToast(
                       `Added custom item "${reqName}" to table cart.`,
@@ -231,7 +428,7 @@ export default function GuestMenuPage({
                     );
                   }}
                 >
-                  + Add &lsquo;{searchQuery.trim()}&rsquo; as Custom Item to Cart
+                  + Add &lsquo;{searchQuery.trim()}&rsquo; to Cart
                 </Button>
               </div>
             )}
@@ -263,7 +460,7 @@ export default function GuestMenuPage({
               ))}
             </div>
 
-            {/* Category Pills */}
+            {/* Course Category Pills: All Items + Starters -> Main Course -> Breads & Rice -> Beverages -> Desserts */}
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
               <button
                 type="button"
@@ -274,9 +471,9 @@ export default function GuestMenuPage({
                     : "bg-canvas-subtle text-mainText-muted hover:text-mainText"
                 }`}
               >
-                All Dishes
+                All Items ({regularMenu.length})
               </button>
-              {categories.map((cat) => (
+              {sortedCategories.map((cat) => (
                 <button
                   key={cat.id}
                   type="button"
@@ -364,80 +561,115 @@ export default function GuestMenuPage({
             )}
           </div>
 
-          {/* Standard Dish Cards */}
-          <div className="space-y-4">
-            {filteredItems.map((item) => (
-              <Card
-                key={item.id}
-                padding="sm"
-                className="rounded-2xl tp-luxury-card flex items-stretch justify-between gap-4 hover:border-burgundy/40 transition-all"
-              >
-                <div className="flex-1 flex flex-col justify-between space-y-2">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-1.5 mb-1">
-                      {item.dietaryTags.map((dt) => (
-                        <Badge key={dt} variant="success" size="sm">
-                          {dt.replace("_", "-")}
-                        </Badge>
+          {/* Course-Ordered Dish Sections (Starters -> Main Course -> Breads -> Beverages -> Desserts) */}
+          <div className="space-y-6">
+            {sortedCategories
+              .filter((c) => selectedCat === "all" || c.id === selectedCat)
+              .map((cat) => {
+                const sectionItems = filteredItems.filter(
+                  (m) => m.categoryId === cat.id
+                );
+                if (sectionItems.length === 0) return null;
+
+                return (
+                  <div key={cat.id} className="space-y-3">
+                    <div className="flex items-baseline justify-between border-b border-tpBorder pb-1.5">
+                      <h2 className="font-serif text-xl font-bold text-mainText">
+                        {cat.name}
+                      </h2>
+                      <span className="text-[11px] font-semibold text-mainText-muted">
+                        {sectionItems.length} {sectionItems.length === 1 ? "item" : "items"}
+                      </span>
+                    </div>
+
+                    <div className="space-y-3">
+                      {sectionItems.map((item) => (
+                        <Card
+                          key={item.id}
+                          padding="sm"
+                          className="rounded-2xl tp-luxury-card flex items-stretch justify-between gap-4 hover:border-burgundy/40 transition-all"
+                        >
+                          <div className="flex-1 flex flex-col justify-between space-y-2">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                                {item.dietaryTags.map((dt) => (
+                                  <Badge key={dt} variant="success" size="sm">
+                                    {dt.replace("_", "-")}
+                                  </Badge>
+                                ))}
+                                {item.isHighProtein && (
+                                  <Badge variant="champagne" size="sm">High Protein</Badge>
+                                )}
+                                {item.prepMinutes <= 10 && (
+                                  <Badge variant="burgundy" size="sm">
+                                    <Zap className="w-3 h-3" /> {item.prepMinutes}m
+                                  </Badge>
+                                )}
+                              </div>
+                              <Link
+                                href={`/r/${params.restaurantSlug}/item/${item.id}`}
+                                className="font-serif font-bold text-lg text-mainText hover:text-burgundy block"
+                              >
+                                {item.name}
+                              </Link>
+                              <p className="text-xs text-mainText-muted line-clamp-2 mt-0.5">
+                                {item.description}
+                              </p>
+                            </div>
+
+                            <div className="flex items-center justify-between pt-1">
+                              <span className="font-mono font-bold text-base text-burgundy-deep">
+                                {formatPaise(item.pricePaise)}
+                              </span>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => openCustomizer(item)}
+                                  className="text-xs font-semibold text-mainText-muted hover:text-burgundy"
+                                >
+                                  Spice / Jain
+                                </button>
+                                <Button
+                                  size="sm"
+                                  disabled={!item.isAvailable}
+                                  onClick={() => openCustomizer(item)}
+                                  leftIcon={<Plus className="w-3.5 h-3.5" />}
+                                >
+                                  {item.isAvailable ? "Add to Cart" : "Sold Out"}
+                                </Button>
+                              </div>
+                            </div>
+                          </div>
+
+                          {item.imageUrl && (
+                            <Link
+                              href={`/r/${params.restaurantSlug}/item/${item.id}`}
+                              className="w-28 sm:w-32 h-28 sm:h-32 rounded-xl overflow-hidden flex-shrink-0 bg-roseSurface"
+                            >
+                              <img
+                                src={item.imageUrl}
+                                alt={item.name}
+                                className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
+                              />
+                            </Link>
+                          )}
+                        </Card>
                       ))}
-                      {item.isHighProtein && (
-                        <Badge variant="champagne" size="sm">High Protein</Badge>
-                      )}
-                      {item.prepMinutes <= 10 && (
-                        <Badge variant="burgundy" size="sm">
-                          <Zap className="w-3 h-3" /> {item.prepMinutes}m
-                        </Badge>
-                      )}
-                    </div>
-                    <Link
-                      href={`/r/${params.restaurantSlug}/item/${item.id}`}
-                      className="font-serif font-bold text-lg text-mainText hover:text-burgundy block"
-                    >
-                      {item.name}
-                    </Link>
-                    <p className="text-xs text-mainText-muted line-clamp-2 mt-0.5">
-                      {item.description}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="font-mono font-bold text-base text-burgundy-deep">
-                      {formatPaise(item.pricePaise)}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => openCustomizer(item)}
-                        className="text-xs font-semibold text-mainText-muted hover:text-burgundy"
-                      >
-                        Spice / Jain
-                      </button>
-                      <Button
-                        size="sm"
-                        disabled={!item.isAvailable}
-                        onClick={() => openCustomizer(item)}
-                        leftIcon={<Plus className="w-3.5 h-3.5" />}
-                      >
-                        {item.isAvailable ? "Add to Cart" : "Sold Out"}
-                      </Button>
                     </div>
                   </div>
-                </div>
+                );
+              })}
 
-                {item.imageUrl && (
-                  <Link
-                    href={`/r/${params.restaurantSlug}/item/${item.id}`}
-                    className="w-28 sm:w-32 h-28 sm:h-32 rounded-xl overflow-hidden flex-shrink-0 bg-roseSurface"
-                  >
-                    <img
-                      src={item.imageUrl}
-                      alt={item.name}
-                      className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
-                    />
-                  </Link>
-                )}
+            {filteredItems.length === 0 && (
+              <Card padding="lg" className="text-center space-y-2 rounded-2xl">
+                <p className="text-sm font-semibold text-mainText">
+                  No menu items match your current filter.
+                </p>
+                <p className="text-xs text-mainText-muted">
+                  Try clearing filters or use Smart Search above to add any custom dish to your cart.
+                </p>
               </Card>
-            ))}
+            )}
           </div>
         </div>
       )}

@@ -9,6 +9,7 @@ import {
   createLiveGuestOrderInFirestore,
   loadPublicRestaurantFromFirestore,
   saveOwnerMenuItem,
+  saveOwnerMenuItemsBulk,
   saveOwnerRestaurantSettings,
   saveOwnerTable,
   sendLiveTableAlertToFirestore,
@@ -94,6 +95,8 @@ interface SyncPayload {
   tableCarts?: Record<string, CartItem[]>;
   restaurant?: Restaurant;
   loyaltyAccount?: LoyaltyAccount;
+  categories?: MenuCategory[];
+  menuItems?: MenuItem[];
 }
 
 interface WorkspaceContextValue {
@@ -128,7 +131,13 @@ interface WorkspaceContextValue {
   setActiveTableToken: (token: string) => void;
   cart: CartItem[];
   addToCart: (item: CartItem) => void;
-  addCustomCartItem: (name: string, notes?: string, pricePaise?: number) => void;
+  addCustomCartItem: (
+    name: string,
+    notes?: string,
+    pricePaise?: number,
+    station?: KitchenStation,
+    categoryId?: string
+  ) => void;
   updateCartQuantity: (cartItemId: string, delta: number) => void;
   clearCart: () => void;
   currentQuote: OrderQuote | null;
@@ -161,6 +170,9 @@ interface WorkspaceContextValue {
   updateMenuItemPrice: (itemId: string, newPricePaise: number) => void;
   approveMenuItemAllergens: (itemId: string) => void;
   addMenuItem: (item: Omit<MenuItem, "id">) => void;
+  addMenuItemsBulk: (items: Omit<MenuItem, "id">[]) => MenuItem[];
+  addCategory: (name: string, description?: string) => MenuCategory;
+  publishAllMenuItems: () => number;
   approveInvoice: (invoiceId: string) => void;
   approvePurchaseOrder: (poId: string) => void;
   resolveActionCenterItem: (actionId: string, decision: "approved" | "dismissed") => void;
@@ -241,6 +253,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         if (parsed.tableCarts) setTableCarts(parsed.tableCarts);
         if (parsed.restaurant) setRestaurant(parsed.restaurant);
         if (parsed.loyaltyAccount) setLoyaltyAccount(parsed.loyaltyAccount);
+        if (parsed.categories) setCategories(parsed.categories);
+        if (parsed.menuItems) setMenuItems(parsed.menuItems);
       }
     } catch {
       // ignore localStorage hydration error
@@ -258,6 +272,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         if (data.tableCarts) setTableCarts(data.tableCarts);
         if (data.restaurant) setRestaurant(data.restaurant);
         if (data.loyaltyAccount) setLoyaltyAccount(data.loyaltyAccount);
+        if (data.categories) setCategories(data.categories);
+        if (data.menuItems) setMenuItems(data.menuItems);
       };
       return () => ch.close();
     }
@@ -518,18 +534,20 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const addCustomCartItem = (
     name: string,
     notes?: string,
-    pricePaise: number = 25000
+    pricePaise: number = 25000,
+    station: KitchenStation = "hot_line",
+    categoryId?: string
   ) => {
     const customItem: MenuItem = {
       id: `custom_${Date.now()}`,
       restaurantId: restaurant.id,
-      categoryId: categories[0]?.id || "cat_mains",
+      categoryId: categoryId || categories[0]?.id || "cat_mains",
       name: `Custom Request: ${name}`,
       description: "Guest off-menu custom request subject to kitchen confirmation.",
       pricePaise,
       assetSource: "original",
-      station: "hot_line",
-      prepMinutes: 18,
+      station,
+      prepMinutes: 15,
       dietaryTags: ["veg"],
       allergens: [],
       allergenReviewed: true,
@@ -968,6 +986,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       m.id === itemId ? { ...m, allergenReviewed: true, isPublished: true } : m
     );
     setMenuItems(nextMenu);
+    broadcastSync({ menuItems: nextMenu });
     const updated = nextMenu.find((m) => m.id === itemId);
     if (isConnectedMode && session && !session.isDemo && updated) {
       void saveOwnerMenuItem(session.uid, organization.id, restaurant, updated).catch(
@@ -978,15 +997,97 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const addMenuItem = (item: Omit<MenuItem, "id">) => {
-    const id = `item_${Date.now()}`;
+    const id = `item_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const created: MenuItem = { ...item, id };
-    setMenuItems((prev) => [...prev, created]);
+    const nextMenu = [...menuItems, created];
+    setMenuItems(nextMenu);
+    broadcastSync({ menuItems: nextMenu });
     if (isConnectedMode && session && !session.isDemo) {
       void saveOwnerMenuItem(session.uid, organization.id, restaurant, created).catch(
         (err) => console.warn("[TablePilot Add Menu Write]", err)
       );
     }
     recordAudit("MENU_ITEM_ADDED", "menuItem", id, { name: item.name });
+  };
+
+  const addMenuItemsBulk = (items: Omit<MenuItem, "id">[]): MenuItem[] => {
+    const now = Date.now();
+    const createdList: MenuItem[] = items.map((item, idx) => ({
+      ...item,
+      id: `item_${now}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+    }));
+    const nextMenu = [...menuItems, ...createdList];
+    setMenuItems(nextMenu);
+    broadcastSync({ menuItems: nextMenu, categories });
+    if (isConnectedMode && session && !session.isDemo) {
+      void saveOwnerMenuItemsBulk(
+        session.uid,
+        organization.id,
+        restaurant,
+        createdList,
+        categories
+      ).catch((err) => console.warn("[TablePilot Bulk Menu Write]", err));
+    }
+    recordAudit("MENU_ITEMS_BULK_UPLOADED", "menuItem", restaurant.id, {
+      count: createdList.length,
+    });
+    return createdList;
+  };
+
+  const addCategory = (name: string, description?: string): MenuCategory => {
+    const id = `cat_${name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/(^_|_$)/g, "")}_${Date.now().toString().slice(-4)}`;
+    const newCat: MenuCategory = {
+      id,
+      restaurantId: restaurant.id,
+      name: name.trim(),
+      description: description?.trim() || `${name.trim()} selection`,
+      sortOrder: categories.length + 1,
+      isVisible: true,
+    };
+    const nextCats = [...categories, newCat];
+    setCategories(nextCats);
+    broadcastSync({ categories: nextCats });
+    if (isConnectedMode && session && !session.isDemo) {
+      void saveOwnerMenuItemsBulk(
+        session.uid,
+        organization.id,
+        restaurant,
+        [],
+        nextCats
+      ).catch((err) => console.warn("[TablePilot Add Category Write]", err));
+    }
+    recordAudit("MENU_CATEGORY_CREATED", "category", id, { name: newCat.name });
+    return newCat;
+  };
+
+  const publishAllMenuItems = (): number => {
+    const unreviewedCount = menuItems.filter(
+      (m) => !m.allergenReviewed || !m.isPublished
+    ).length;
+    if (unreviewedCount === 0) return 0;
+    const nextMenu = menuItems.map((m) => ({
+      ...m,
+      allergenReviewed: true,
+      isPublished: true,
+    }));
+    setMenuItems(nextMenu);
+    broadcastSync({ menuItems: nextMenu });
+    if (isConnectedMode && session && !session.isDemo) {
+      void saveOwnerMenuItemsBulk(
+        session.uid,
+        organization.id,
+        restaurant,
+        nextMenu,
+        categories
+      ).catch((err) => console.warn("[TablePilot Publish All Write]", err));
+    }
+    recordAudit("MENU_ALL_PUBLISHED", "menuItem", restaurant.id, {
+      count: unreviewedCount,
+    });
+    return unreviewedCount;
   };
 
   const approveInvoice = (invoiceId: string) => {
@@ -1222,6 +1323,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         updateMenuItemPrice,
         approveMenuItemAllergens,
         addMenuItem,
+        addMenuItemsBulk,
+        addCategory,
+        publishAllMenuItems,
         approveInvoice,
         approvePurchaseOrder,
         resolveActionCenterItem,
