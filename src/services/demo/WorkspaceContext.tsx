@@ -69,6 +69,7 @@ import {
   DEMO_TABLES,
 } from "./initialData";
 import { calculateOrderQuote } from "@/lib/engines/quoteEngine";
+import { resolveFoodPhotoUrl } from "@/lib/engines/searchSuggestions";
 import {
   canAwardQualifyingVisitStamp,
   redeemRewardSingleUse,
@@ -136,7 +137,9 @@ interface WorkspaceContextValue {
     notes?: string,
     pricePaise?: number,
     station?: KitchenStation,
-    categoryId?: string
+    categoryId?: string,
+    imageUrl?: string,
+    description?: string
   ) => void;
   updateCartQuantity: (cartItemId: string, delta: number) => void;
   clearCart: () => void;
@@ -536,16 +539,22 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     notes?: string,
     pricePaise: number = 25000,
     station: KitchenStation = "hot_line",
-    categoryId?: string
+    categoryId?: string,
+    imageUrl?: string,
+    description?: string
   ) => {
+    const cleanName = name.trim();
     const customItem: MenuItem = {
       id: `custom_${Date.now()}`,
       restaurantId: restaurant.id,
       categoryId: categoryId || categories[0]?.id || "cat_mains",
-      name: `Custom Request: ${name}`,
-      description: "Guest off-menu custom request subject to kitchen confirmation.",
+      name: cleanName,
+      description:
+        description ||
+        "Custom dish request added via Smart Search, subject to kitchen confirmation.",
       pricePaise,
-      assetSource: "original",
+      imageUrl: imageUrl || resolveFoodPhotoUrl(cleanName),
+      assetSource: "licensed_stock",
       station,
       prepMinutes: 15,
       dietaryTags: ["veg"],

@@ -121,23 +121,32 @@ export default function GuestCartPage({
                 key={c.id}
                 className="py-3.5 first:pt-0 last:pb-0 flex items-start justify-between gap-4"
               >
-                <div className="space-y-1">
-                  <div className="font-semibold text-sm text-mainText">
-                    {c.menuItem.name}{" "}
-                    {c.variantName && (
-                      <span className="text-xs font-normal text-mainText-muted">
-                        ({c.variantName})
-                      </span>
+                <div className="flex items-start gap-3 min-w-0">
+                  {c.menuItem.imageUrl && (
+                    <img
+                      src={c.menuItem.imageUrl}
+                      alt={c.menuItem.name}
+                      className="w-12 h-12 rounded-xl object-cover border border-tpBorder flex-shrink-0"
+                    />
+                  )}
+                  <div className="space-y-1 min-w-0">
+                    <div className="font-semibold text-sm text-mainText">
+                      {c.menuItem.name}{" "}
+                      {c.variantName && (
+                        <span className="text-xs font-normal text-mainText-muted">
+                          ({c.variantName})
+                        </span>
+                      )}
+                    </div>
+                    {c.modifiers.length > 0 && (
+                      <p className="text-xs text-mainText-muted">
+                        + {c.modifiers.map((m) => m.name).join(", ")}
+                      </p>
+                    )}
+                    {c.notes && (
+                      <p className="text-xs text-burgundy italic">Note: {c.notes}</p>
                     )}
                   </div>
-                  {c.modifiers.length > 0 && (
-                    <p className="text-xs text-mainText-muted">
-                      + {c.modifiers.map((m) => m.name).join(", ")}
-                    </p>
-                  )}
-                  {c.notes && (
-                    <p className="text-xs text-burgundy italic">Note: {c.notes}</p>
-                  )}
                 </div>
 
                 <div className="flex flex-col items-end gap-2">

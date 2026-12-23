@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { GuestShell } from "@/components/layout/GuestShell";
@@ -23,6 +23,8 @@ import {
 import { parseVoiceOrderTranscript } from "@/lib/engines/voiceParser";
 import {
   getGoogleStyleSearchSuggestions,
+  resolveFoodPhotoUrl,
+  SuggestedNewDish,
   TRENDING_SEARCH_TERMS,
 } from "@/lib/engines/searchSuggestions";
 import { DietaryTag, MenuItem } from "@/types";
@@ -64,6 +66,9 @@ export default function GuestMenuPage({
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [customNewPrice, setCustomNewPrice] = useState<number>(25000);
+  const [aiDishes, setAiDishes] = useState<SuggestedNewDish[]>([]);
+  const [aiSource, setAiSource] = useState<string | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
   const [selectedCat, setSelectedCat] = useState<string>("all");
   const [activeFilter, setActiveFilter] = useState<QuickFilterType | null>(null);
 
@@ -128,6 +133,59 @@ export default function GuestMenuPage({
 
   const sortedCategories = [...categories].sort((a, b) => a.sortOrder - b.sortOrder);
   const googleSuggestions = getGoogleStyleSearchSuggestions(searchQuery, regularMenu);
+
+  const runGeminiDishSearch = async (queryText: string) => {
+    const clean = queryText.trim();
+    if (clean.length < 2) {
+      setAiDishes([]);
+      setAiSource(null);
+      return;
+    }
+    setAiLoading(true);
+    try {
+      const res = await fetch("/api/ai/dish-search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query: clean,
+          menuItems: regularMenu.map((m) => ({
+            id: m.id,
+            name: m.name,
+            categoryId: m.categoryId,
+            pricePaise: m.pricePaise,
+          })),
+        }),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        source?: string;
+        dishes?: SuggestedNewDish[];
+      };
+      setAiSource(data.source || null);
+      setAiDishes(Array.isArray(data.dishes) ? data.dishes : []);
+    } catch {
+      // Fallback safely to deterministic local catalog
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const clean = searchQuery.trim();
+    if (clean.length < 2) {
+      setAiDishes([]);
+      setAiSource(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      void runGeminiDishSearch(clean);
+    }, 350);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQuery]);
+
+  const combinedNewSuggestions: SuggestedNewDish[] =
+    aiDishes.length > 0 ? aiDishes : googleSuggestions.newItemSuggestions;
 
   const voicePreview = parseVoiceOrderTranscript(voiceTranscript, regularMenu);
   const cravingRecs = recommendDishesForCraving(
@@ -239,28 +297,48 @@ export default function GuestMenuPage({
                 />
               </div>
 
-              {/* Google-Style Live Autocomplete Dropdown */}
+              {/* Google + Gemini AI Live Autocomplete Dropdown */}
               {searchOpen && (
-                <div className="mt-1.5 p-3 rounded-2xl bg-white border border-tpBorder shadow-elevated space-y-3 z-30 relative">
-                  <div className="flex items-center justify-between border-b border-tpBorder pb-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-mainText-muted flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-burgundy" />
-                      Smart Menu Search Suggestions
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setSearchOpen(false)}
-                      className="text-[11px] font-semibold text-mainText-muted hover:text-burgundy"
-                    >
-                      Close
-                    </button>
+                <div className="mt-1.5 p-3 rounded-2xl bg-white border border-tpBorder shadow-elevated space-y-3 z-30 relative max-h-[58vh] overflow-y-auto">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-tpBorder pb-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-mainText-muted flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-burgundy" />
+                        {aiSource === "gemini_live"
+                          ? "Gemini AI Food Finder (Live)"
+                          : "Smart Food Finder (With Photos)"}
+                      </span>
+                      {aiLoading && (
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-roseSurface text-burgundy animate-pulse">
+                          Searching AI...
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {searchQuery.trim().length >= 2 && (
+                        <button
+                          type="button"
+                          onClick={() => void runGeminiDishSearch(searchQuery)}
+                          className="text-[11px] font-semibold text-burgundy hover:underline"
+                        >
+                          Ask Gemini AI
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setSearchOpen(false)}
+                        className="text-[11px] font-semibold text-mainText-muted hover:text-burgundy"
+                      >
+                        Close
+                      </button>
+                    </div>
                   </div>
 
                   {/* Trending quick chips when empty */}
                   {!searchQuery.trim() && (
                     <div className="space-y-1.5">
                       <span className="text-[11px] text-mainText-muted block">
-                        Popular searches right now:
+                        Popular searches right now (type any food item in English/Hinglish):
                       </span>
                       <div className="flex flex-wrap gap-1.5">
                         {TRENDING_SEARCH_TERMS.map((term) => (
@@ -277,7 +355,7 @@ export default function GuestMenuPage({
                     </div>
                   )}
 
-                  {/* Matching Items already on Restaurant Menu */}
+                  {/* Matching Items already on Restaurant Menu (With Photos) */}
                   {googleSuggestions.menuMatches.length > 0 && (
                     <div className="space-y-1.5">
                       <span className="text-[11px] font-semibold text-emerald-700 uppercase tracking-wider block">
@@ -286,16 +364,23 @@ export default function GuestMenuPage({
                       {googleSuggestions.menuMatches.map((m) => (
                         <div
                           key={m.id}
-                          className="p-2 rounded-xl hover:bg-canvas-subtle flex items-center justify-between gap-2 transition-colors"
+                          className="p-2 rounded-xl hover:bg-canvas-subtle flex items-center justify-between gap-3 transition-colors"
                         >
-                          <div className="min-w-0">
-                            <span className="text-sm font-semibold text-mainText block truncate">
-                              {m.name}
-                            </span>
-                            <span className="text-[11px] text-mainText-muted">
-                              {categories.find((c) => c.id === m.categoryId)?.name || "Menu"} •{" "}
-                              {formatPaise(m.pricePaise)}
-                            </span>
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <img
+                              src={m.imageUrl || resolveFoodPhotoUrl(m.name)}
+                              alt={m.name}
+                              className="w-12 h-12 rounded-xl object-cover border border-tpBorder flex-shrink-0 bg-roseSurface"
+                            />
+                            <div className="min-w-0">
+                              <span className="text-sm font-semibold text-mainText block truncate">
+                                {m.name}
+                              </span>
+                              <span className="text-[11px] text-mainText-muted block truncate">
+                                {categories.find((c) => c.id === m.categoryId)?.name || "Menu"} •{" "}
+                                <strong className="text-burgundy">{formatPaise(m.pricePaise)}</strong>
+                              </span>
+                            </div>
                           </div>
                           <Button
                             size="sm"
@@ -312,24 +397,36 @@ export default function GuestMenuPage({
                     </div>
                   )}
 
-                  {/* New Item Suggestions (Like Google Autocomplete) */}
-                  {googleSuggestions.newItemSuggestions.length > 0 && (
+                  {/* Gemini AI / Smart Catalog Food Suggestions (With Photos) */}
+                  {combinedNewSuggestions.length > 0 && (
                     <div className="space-y-1.5 pt-1 border-t border-tpBorder">
                       <span className="text-[11px] font-semibold text-burgundy uppercase tracking-wider block">
-                        New Dishes You Can Request
+                        {aiSource === "gemini_live"
+                          ? "✨ Gemini AI Found Dishes (With Photos)"
+                          : "✨ Food Items Found (Ready to Add to Cart)"}
                       </span>
-                      {googleSuggestions.newItemSuggestions.map((cand) => (
+                      {combinedNewSuggestions.map((cand) => (
                         <div
                           key={cand.name}
-                          className="p-2 rounded-xl bg-roseSurface/35 hover:bg-roseSurface/60 flex items-center justify-between gap-2 transition-colors"
+                          className="p-2 rounded-xl bg-roseSurface/35 hover:bg-roseSurface/60 flex items-center justify-between gap-3 transition-colors"
                         >
-                          <div className="min-w-0">
-                            <span className="text-sm font-semibold text-mainText block truncate">
-                              ✨ {cand.name}
-                            </span>
-                            <span className="text-[11px] text-mainText-muted">
-                              {cand.categoryLabel} (New Request) • {formatPaise(cand.pricePaise)}
-                            </span>
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <img
+                              src={cand.imageUrl || resolveFoodPhotoUrl(cand.name, cand.categoryLabel)}
+                              alt={cand.name}
+                              className="w-12 h-12 rounded-xl object-cover border border-tpBorder flex-shrink-0 bg-roseSurface"
+                            />
+                            <div className="min-w-0">
+                              <span className="text-sm font-semibold text-mainText block truncate">
+                                {cand.name}
+                              </span>
+                              <span className="text-[11px] text-mainText-muted line-clamp-1">
+                                {cand.description}
+                              </span>
+                              <span className="text-[11px] font-medium text-burgundy">
+                                {cand.categoryLabel} • {formatPaise(cand.pricePaise)}
+                              </span>
+                            </div>
                           </div>
                           <Button
                             size="sm"
@@ -339,7 +436,10 @@ export default function GuestMenuPage({
                                 cand.name,
                                 `Requested via Smart Search (${cand.categoryLabel})`,
                                 cand.pricePaise,
-                                cand.station
+                                cand.station,
+                                undefined,
+                                cand.imageUrl || resolveFoodPhotoUrl(cand.name, cand.categoryLabel),
+                                cand.description
                               );
                               setSearchQuery("");
                               setSearchOpen(false);
@@ -356,29 +456,36 @@ export default function GuestMenuPage({
                     </div>
                   )}
 
-                  {/* Exact Typed Custom Request Row */}
+                  {/* Exact Typed Custom Request Row (With Auto Dish Photo) */}
                   {showCustomAddButton && (
                     <div className="p-3 rounded-xl bg-roseSurface/70 border border-burgundy/25 flex flex-wrap items-center justify-between gap-3">
-                      <div className="text-xs space-y-1">
-                        <span className="font-bold text-burgundy block">
-                          🔍 Add &ldquo;{searchQuery.trim()}&rdquo; as a new custom item
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[11px] text-mainText-muted">Est. Price:</span>
-                          {[15000, 25000, 35000].map((p) => (
-                            <button
-                              key={p}
-                              type="button"
-                              onClick={() => setCustomNewPrice(p)}
-                              className={`px-2 py-0.5 rounded text-[11px] font-mono font-semibold border ${
-                                customNewPrice === p
-                                  ? "bg-burgundy-deep text-white border-burgundy-deep"
-                                  : "bg-white text-mainText border-tpBorder"
-                              }`}
-                            >
-                              {formatPaise(p)}
-                            </button>
-                          ))}
+                      <div className="flex items-center gap-2.5">
+                        <img
+                          src={resolveFoodPhotoUrl(searchQuery.trim())}
+                          alt={searchQuery.trim()}
+                          className="w-12 h-12 rounded-xl object-cover border border-burgundy/20 flex-shrink-0"
+                        />
+                        <div className="text-xs space-y-1">
+                          <span className="font-bold text-burgundy block">
+                            🔍 Order &ldquo;{searchQuery.trim()}&rdquo; (Custom Dish)
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] text-mainText-muted">Est. Price:</span>
+                            {[15000, 25000, 35000].map((p) => (
+                              <button
+                                key={p}
+                                type="button"
+                                onClick={() => setCustomNewPrice(p)}
+                                className={`px-2 py-0.5 rounded text-[11px] font-mono font-semibold border ${
+                                  customNewPrice === p
+                                    ? "bg-burgundy-deep text-white border-burgundy-deep"
+                                    : "bg-white text-mainText border-tpBorder"
+                                }`}
+                              >
+                                {formatPaise(p)}
+                              </button>
+                            ))}
+                          </div>
                         </div>
                       </div>
                       <Button
@@ -387,8 +494,11 @@ export default function GuestMenuPage({
                           const reqName = searchQuery.trim();
                           addCustomCartItem(
                             reqName,
-                            "Custom item added from Google-style Smart Search",
-                            customNewPrice
+                            "Custom dish added from Gemini/Google Smart Search",
+                            customNewPrice,
+                            "hot_line",
+                            undefined,
+                            resolveFoodPhotoUrl(reqName)
                           );
                           setSearchQuery("");
                           setSearchOpen(false);
